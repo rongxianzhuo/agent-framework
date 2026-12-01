@@ -92,12 +92,15 @@ step("inspecting the tarball contents", () => {
     "package/LICENSE",
     "package/docs/integration.md",
     "package/examples/index.mjs",
+    "package/examples/guess-number.mjs",
     "package/dist/index.js",
     "package/dist/index.d.ts",
     "package/dist/openai.js",
     "package/dist/openai.d.ts",
     "package/dist/faux.js",
     "package/dist/conformance.js",
+    "package/dist/workflow.js",
+    "package/dist/workflow.d.ts",
     "package/dist/tools.js",
     "package/dist/tools.d.ts",
   ];
@@ -140,7 +143,7 @@ step("installing into a fresh project", () => {
 const fixtures = join(root, "scripts/consumer");
 cpSync(fixtures, consumer, { recursive: true });
 
-for (const script of ["use-core.mjs", "use-history.mjs", "use-openai.mjs", "use-tools.mjs", "third-party-adapter.mjs"]) {
+for (const script of ["use-core.mjs", "use-history.mjs", "use-openai.mjs", "use-tools.mjs", "use-workflow.mjs", "third-party-adapter.mjs"]) {
   step(`running ${script}`, () => {
     const output = shell(process.execPath, [join(consumer, script)], { cwd: consumer });
     // The fixtures print their own progress lines; surface them.

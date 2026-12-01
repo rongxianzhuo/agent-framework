@@ -48,7 +48,7 @@ to import a package, and only the adapters there do.
 
 ## Entry points
 
-Five, so importing the core does not pull an adapter or built-in file tool into
+Six, so importing the core does not pull an adapter or built-in file tool into
 your process:
 
 | Import | What you get |
@@ -58,6 +58,7 @@ your process:
 | `agent-framework/faux` | A scripted `LLMClient` for tests. |
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
 | `agent-framework/tools` | Optional text/image reader, text writer and editor factories. |
+| `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result. |
 
 Requires Node 22 or later. TypeScript consumers need `@types/node`; the
 declarations use `AbortSignal`, `ReadableStream` and `fetch`, which is why the
@@ -474,6 +475,11 @@ including one you write yourself — and returns pass/fail data.
   `OPENAI_API_KEY`, then `npm run example`.
   Completed conversations are saved to `examples/history.json` and restored on
   restart. Stop the example and delete that file to start a new conversation.
+- **`examples/guess-number.mjs`** — a single-node workflow. Each round gives the
+  model the current range and asks it to submit one integer through `guess_number`.
+  The outer loop narrows the range using the tool result. Run
+  `npm run example:guess-number` with `OPENAI_API_KEY` and optional
+  `OPENAI_BASE_URL` and `OPENAI_MODEL` overrides.
 
 ## Source layout
 
@@ -482,11 +488,13 @@ including one you write yourself — and returns pass/fail data.
 - `src/tools/` — tool definitions, registry, execution, results and schema validation.
 - `src/builtins/` — optional filesystem tool implementations and shared path checks.
 - `src/providers/` — concrete adapters and dependency-free shared stream assembly.
+- `src/workflow/` — the `Node` primitive used to build agent workflows.
 - `src/testing/` — the adapter conformance suite.
 
-Root entry files (`index.ts`, `openai.ts`, `faux.ts`, `conformance.ts`, `tools.ts`) define the
+Root entry files (`index.ts`, `openai.ts`, `faux.ts`, `conformance.ts`, `tools.ts`, `workflow.ts`) define the
 public exports. Internal modules import their dependencies directly. Core modules
-depend only on core; tools depend on core; runtime depends on core and tools.
+depend only on core; tools depend on core; runtime depends on core and tools;
+workflow depends on core, tools and runtime.
 Adapters depend on core and shared provider helpers; built-ins depend on core and
 tool mechanisms. `npm run invariants` checks these boundaries and prevents the
 core entry point from loading adapters, SDKs or built-in file tools.

@@ -8,7 +8,7 @@
  *
  *   1. The only runtime dependency is the `openai` SDK, used by one adapter.
  *   2. Only concrete provider adapters may import external packages.
- *   3. Modules respect the core, tools, runtime, builtins and provider boundaries.
+ *   3. Modules respect the core, tools, runtime, workflow, builtins and provider boundaries.
  *   4. Every entry point lists its exports explicitly; no `export *`.
  *   5. No credential is committed.
  *   6. The core entry point does not reach providers, built-ins or the conformance suite.
@@ -59,6 +59,7 @@ const allowedLayers = {
   core: new Set(["core"]),
   tools: new Set(["core", "tools"]),
   runtime: new Set(["core", "tools", "runtime"]),
+  workflow: new Set(["core", "tools", "runtime", "workflow"]),
   builtins: new Set(["core", "tools", "builtins"]),
   "providers/shared": new Set(["core", "providers/shared"]),
 };
@@ -99,7 +100,7 @@ for (const file of srcFiles) {
 // 4. Explicit exports only, in every entry point. Comments are stripped first so
 // that prose about the rule (this file's own README text, for instance) does not
 // trip the check.
-const ENTRY_POINTS = ["index", "openai", "faux", "conformance", "tools"];
+const ENTRY_POINTS = ["index", "openai", "faux", "conformance", "tools", "workflow"];
 
 for (const name of ENTRY_POINTS) {
   const path = join(root, "src", `${name}.ts`);
@@ -121,7 +122,13 @@ for (const name of ENTRY_POINTS) {
 // an embedding agent's process. Checked transitively through the relative import
 // graph rooted at src/index.ts, not just the file's own imports: a two-hop path
 // is exactly how this would slip back in.
-const CORE_FORBIDDEN = [/^src\/providers\/(?!shared\/)/, /^src\/testing\//, /^src\/builtins\//, /^src\/tools\.ts$/];
+const CORE_FORBIDDEN = [
+  /^src\/providers\/(?!shared\/)/,
+  /^src\/testing\//,
+  /^src\/builtins\//,
+  /^src\/workflow\//,
+  /^src\/tools\.ts$/,
+];
 const coreVisited = new Set();
 const coreQueue = [join(root, "src/index.ts")];
 

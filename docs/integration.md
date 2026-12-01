@@ -519,7 +519,7 @@ callback that throws does not fail the run, because what it reports on has alrea
 happened. A threshold, `keepRecentMessages` and the two callbacks are validated
 when the strategy is created.
 
-## Five entry points
+## Six entry points
 
 | Import | Contents |
 | --- | --- |
@@ -528,6 +528,7 @@ when the strategy is created.
 | `agent-framework/faux` | A scripted client for tests |
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
+| `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result |
 
 The split exists so that importing the loop does not load an HTTP adapter. Import
 the subpath you actually use.
