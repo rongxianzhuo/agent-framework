@@ -30,7 +30,6 @@ function makeNode(client: ReturnType<typeof fauxClient>) {
   return new Node<GuessOutput>({
     client,
     model: "test-model",
-    system: "Play the number-guessing game.",
     outputTool: () => guessTool(100, 50),
   });
 }
@@ -38,7 +37,7 @@ function makeNode(client: ReturnType<typeof fauxClient>) {
 const prompt = "The hidden number is between 1 and 100, inclusive.";
 
 describe("Node", () => {
-  it("sends one turn and returns the tool result's details", async () => {
+  it("sends the shared system prompt and caller's prompt in one turn", async () => {
     const client = fauxClient({
       turns: [
         { toolCalls: [{ id: "c1", name: "guess_number", args: { guess: 50 } }] },
@@ -54,7 +53,10 @@ describe("Node", () => {
     const request = client.requests[0];
     expect(request?.model).toBe("test-model");
     expect(request?.messages).toEqual([
-      { role: "system", content: [{ type: "text", text: "Play the number-guessing game." }] },
+      {
+        role: "system",
+        content: [{ type: "text", text: "Complete the task described in the user message." }],
+      },
       {
         role: "user",
         content: [{ type: "text", text: prompt }],
@@ -113,7 +115,6 @@ describe("Node output tools", () => {
     const node = new Node<number>({
       client,
       model: "test-model",
-      system: "Play the number-guessing game.",
       outputTool: (text) => {
         expect(text).toBe(prompt);
         return {
@@ -141,7 +142,6 @@ describe("Node output tools", () => {
     const node = new Node<typeof answer>({
       client,
       model: "test-model",
-      system: "Submit a range.",
       outputTool: {
         name: "submit_range",
         description: "Submit the bounds of the range.",
@@ -163,7 +163,6 @@ describe("Node output tools", () => {
     const node = new Node<number>({
       client,
       model: "test-model",
-      system: "Play the number-guessing game.",
       outputTool: {
         name: "guess_number",
         description: "Submit one integer guess.",

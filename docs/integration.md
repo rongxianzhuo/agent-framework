@@ -536,24 +536,27 @@ the subpath you actually use.
 ## Workflow node output tools
 
 For a `Node` that returns values supplied by the model, set `outputTool` to a declaration
-with `name`, `description`, and a `parameters` map. Pass the complete user prompt
-to `run()`.
+with `name`, `description`, and a `parameters` map. Pass the task instructions and
+input together as the `run()` prompt. The shared system prompt tells the model
+to complete the task described in that message.
 
-```ts
+```js
 import { Node } from "agent-framework/workflow";
 
-const node = new Node<number>({
+const node = new Node({
   client,
   model,
-  system: "Call guess_number once with an integer near the middle of the range.",
   outputTool: {
-    name: "guess_number",
-    description: "Submit one integer guess.",
-    parameters: { guess: { type: "integer" } },
+    name: "route_ticket",
+    description: "Return the support team and handling priority.",
+    parameters: {
+      team: { type: "string", enum: ["billing", "technical", "account"] },
+      priority: { type: "string", enum: ["low", "normal", "high"] },
+    },
   },
 });
 
-const guess = await node.run("Guess between 1 and 100.");
+const { team, priority } = await node.run("Triage this support ticket. My subscription renewal was charged twice.");
 ```
 
 The generated tool requires every declared field and rejects extra fields.

@@ -92,7 +92,7 @@ step("inspecting the tarball contents", () => {
     "package/LICENSE",
     "package/docs/integration.md",
     "package/examples/index.mjs",
-    "package/examples/guess-number.mjs",
+    "package/examples/ticket-triage.mjs",
     "package/dist/index.js",
     "package/dist/index.d.ts",
     "package/dist/openai.js",

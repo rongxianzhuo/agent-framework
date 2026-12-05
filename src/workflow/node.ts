@@ -4,6 +4,8 @@ import { defineTool, type AnyTool } from "../tools/definition.js";
 import { jsonResult } from "../tools/results.js";
 import { run } from "../runtime/run.js";
 
+const SYSTEM_PROMPT = "Complete the task described in the user message.";
+
 /** A tool whose validated arguments supply the node's output. */
 export interface NodeOutputTool {
   name: string;
@@ -16,20 +18,17 @@ export interface NodeOutputTool {
 export interface NodeOptions {
   client: LLMClient;
   model: string;
-  system: string;
   outputTool: NodeOutputTool | ((prompt: string) => AnyTool | NodeOutputTool);
 }
 
 export class Node<O> {
   readonly #client: LLMClient;
   readonly #model: string;
-  readonly #system: string;
   readonly #outputTool: (prompt: string) => AnyTool | NodeOutputTool;
 
   constructor(options: NodeOptions) {
     this.#client = options.client;
     this.#model = options.model;
-    this.#system = options.system;
     const { outputTool } = options;
     this.#outputTool = typeof outputTool === "function" ? outputTool : () => outputTool;
   }
@@ -39,7 +38,7 @@ export class Node<O> {
       client: this.#client,
       model: this.#model,
       messages: [
-        { role: "system", content: [{ type: "text", text: this.#system }] },
+        { role: "system", content: [{ type: "text", text: SYSTEM_PROMPT }] },
         { role: "user", content: [{ type: "text", text: prompt }] },
       ],
       tools: [resolveTool(this.#outputTool(prompt))],

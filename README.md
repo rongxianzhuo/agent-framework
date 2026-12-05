@@ -475,11 +475,11 @@ including one you write yourself — and returns pass/fail data.
   `OPENAI_API_KEY`, then `npm run example`.
   Completed conversations are saved to `examples/history.json` and restored on
   restart. Stop the example and delete that file to start a new conversation.
-- **`examples/guess-number.mjs`** — a single-node workflow. Each round gives the
-  model the current range and asks it to submit one integer through `guess_number`.
-  The outer loop narrows the range using the tool result. Run
-  `npm run example:guess-number` with `OPENAI_API_KEY` and optional
-  `OPENAI_BASE_URL` and `OPENAI_MODEL` overrides.
+- **`examples/ticket-triage.mjs`** — a single-node workflow that returns a
+  support `team` and `priority` as JSON. With `OPENAI_API_KEY` set, run
+  `npm run example:ticket-triage` for the built-in ticket or pass your own text
+  with `npm run example:ticket-triage -- "My subscription renewal was charged twice."`
+  Set `OPENAI_BASE_URL` and `OPENAI_MODEL` to override the default endpoint and model.
 
 ## Source layout
 

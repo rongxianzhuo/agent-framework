@@ -21,7 +21,6 @@ const client = fauxClient({
 const node = new Node({
   client,
   model: "test-model",
-  system: "Answer once.",
   outputTool: () => answer,
 });
 
