@@ -4,12 +4,6 @@ import { defineTool, jsonResult } from "../../src/index.js";
 import { fauxClient } from "../../src/faux.js";
 import { Node } from "../../src/workflow/node.js";
 
-interface GuessInput {
-  minimum: number;
-  maximum: number;
-  target: number;
-}
-
 interface GuessOutput {
   guess: number;
   outcome: string;
@@ -33,17 +27,15 @@ function guessTool(maximum: number, target: number) {
 }
 
 function makeNode(client: ReturnType<typeof fauxClient>) {
-  return new Node<GuessInput, GuessOutput>({
+  return new Node<GuessOutput>({
     client,
     model: "test-model",
     system: "Play the number-guessing game.",
-    prompt: ({ minimum, maximum }) =>
-      `The hidden number is between ${minimum} and ${maximum}, inclusive.`,
-    tool: ({ maximum, target }) => guessTool(maximum, target),
+    outputTool: () => guessTool(100, 50),
   });
 }
 
-const input = { minimum: 1, maximum: 100, target: 50 };
+const prompt = "The hidden number is between 1 and 100, inclusive.";
 
 describe("Node", () => {
   it("sends one turn and returns the tool result's details", async () => {
@@ -54,7 +46,7 @@ describe("Node", () => {
       ],
     });
 
-    const output = await makeNode(client).run(input);
+    const output = await makeNode(client).run(prompt);
 
     expect(output).toEqual({ guess: 50, outcome: "correct" });
     expect(client.requests).toHaveLength(1);
@@ -65,7 +57,7 @@ describe("Node", () => {
       { role: "system", content: [{ type: "text", text: "Play the number-guessing game." }] },
       {
         role: "user",
-        content: [{ type: "text", text: "The hidden number is between 1 and 100, inclusive." }],
+        content: [{ type: "text", text: prompt }],
       },
     ]);
     expect(request?.tools[0]?.parameters).toMatchObject({
@@ -78,13 +70,13 @@ describe("Node", () => {
       turns: [{ error: { kind: "provider", message: "model unavailable" } }],
     });
 
-    await expect(makeNode(client).run(input)).rejects.toThrow("model unavailable");
+    await expect(makeNode(client).run(prompt)).rejects.toThrow("model unavailable");
   });
 
   it("throws when the model calls no tool", async () => {
     const client = fauxClient({ turns: [{ text: "no guess" }] });
 
-    await expect(makeNode(client).run(input)).rejects.toThrow("Expected one tool call, received 0.");
+    await expect(makeNode(client).run(prompt)).rejects.toThrow("Expected one tool call, received 0.");
   });
 
   it("throws when the model calls more than one tool", async () => {
@@ -99,7 +91,7 @@ describe("Node", () => {
       ],
     });
 
-    await expect(makeNode(client).run(input)).rejects.toThrow("Expected one tool call, received 2.");
+    await expect(makeNode(client).run(prompt)).rejects.toThrow("Expected one tool call, received 2.");
   });
 
   it("throws the tool's own error text", async () => {
@@ -107,8 +99,78 @@ describe("Node", () => {
       turns: [{ toolCalls: [{ id: "c1", name: "guess_number", args: { guess: "x" } }] }],
     });
 
-    await expect(makeNode(client).run(input)).rejects.toThrow(
+    await expect(makeNode(client).run(prompt)).rejects.toThrow(
       /arguments for tool "guess_number" are invalid/,
     );
+  });
+});
+
+describe("Node output tools", () => {
+  it("passes the prompt to the output tool callback and returns the value of a single field", async () => {
+    const client = fauxClient({
+      turns: [{ toolCalls: [{ id: "c1", name: "guess_number", args: { guess: 50 } }] }],
+    });
+    const node = new Node<number>({
+      client,
+      model: "test-model",
+      system: "Play the number-guessing game.",
+      outputTool: (text) => {
+        expect(text).toBe(prompt);
+        return {
+          name: "guess_number",
+          description: "Submit one integer guess.",
+          parameters: { guess: { type: "integer", minimum: 1, maximum: 100 } },
+        };
+      },
+    });
+
+    await expect(node.run(prompt)).resolves.toBe(50);
+    expect(client.requests[0]?.tools[0]?.parameters).toEqual({
+      type: "object",
+      properties: { guess: { type: "integer", minimum: 1, maximum: 100 } },
+      required: ["guess"],
+      additionalProperties: false,
+    });
+  });
+
+  it("returns an object for a static tool with multiple output fields", async () => {
+    const answer = { minimum: 1, maximum: 100 };
+    const client = fauxClient({
+      turns: [{ toolCalls: [{ id: "c1", name: "submit_range", args: answer }] }],
+    });
+    const node = new Node<typeof answer>({
+      client,
+      model: "test-model",
+      system: "Submit a range.",
+      outputTool: {
+        name: "submit_range",
+        description: "Submit the bounds of the range.",
+        parameters: { minimum: { type: "integer" }, maximum: { type: "integer" } },
+      },
+    });
+
+    await expect(node.run("Use the range from 1 to 100.")).resolves.toEqual(answer);
+  });
+
+  it.each([
+    [{}, /guess.*is required/],
+    [{ guess: 101 }, /guess.*must be <= 100/],
+    [{ guess: 50, constructor: "extra" }, /constructor.*not an expected parameter/],
+  ])("rejects invalid output arguments %j", async (args, error) => {
+    const client = fauxClient({
+      turns: [{ toolCalls: [{ id: "c1", name: "guess_number", args }] }],
+    });
+    const node = new Node<number>({
+      client,
+      model: "test-model",
+      system: "Play the number-guessing game.",
+      outputTool: {
+        name: "guess_number",
+        description: "Submit one integer guess.",
+        parameters: { guess: { type: "integer", minimum: 1, maximum: 100 } },
+      },
+    });
+
+    await expect(node.run(prompt)).rejects.toThrow(error);
   });
 });

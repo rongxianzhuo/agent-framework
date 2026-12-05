@@ -141,7 +141,7 @@ function checkSchemaAt(schema: JSONSchema, path: string, depth: number): void {
   const properties = schema.properties ?? {};
   if (schema.required !== undefined) {
     for (const name of schema.required) {
-      if (!(name in properties)) {
+      if (!Object.hasOwn(properties, name)) {
         throw new InvalidSchemaError(
           `required lists "${name}" but properties has no such key`,
           path,
@@ -233,7 +233,7 @@ function validateObject(
   depth: number,
 ): void {
   for (const key of schema.required ?? []) {
-    if (!(key in value) || value[key] === undefined) {
+    if (!Object.hasOwn(value, key) || value[key] === undefined) {
       out.push({ path: joinPath(path, key), message: "is required but missing" });
     }
   }
@@ -241,6 +241,7 @@ function validateObject(
   const properties = schema.properties ?? {};
 
   for (const [key, subschema] of Object.entries(properties)) {
+    if (!Object.hasOwn(value, key)) continue;
     const child = value[key];
     // An absent optional property is valid; only `required` makes it mandatory.
     if (child === undefined) continue;
@@ -249,7 +250,7 @@ function validateObject(
 
   if (schema.additionalProperties === false) {
     for (const key of Object.keys(value)) {
-      if (!(key in properties)) {
+      if (!Object.hasOwn(properties, key)) {
         out.push({
           path: joinPath(path, key),
           message: `is not an expected parameter (allowed: ${Object.keys(properties).join(", ") || "none"})`,

@@ -1,39 +1,48 @@
 import type { LLMClient } from "../core/client.js";
-import type { AnyTool } from "../tools/definition.js";
+import type { JSONSchema } from "../core/schema.js";
+import { defineTool, type AnyTool } from "../tools/definition.js";
+import { jsonResult } from "../tools/results.js";
 import { run } from "../runtime/run.js";
 
-export interface NodeOptions<I> {
+/** A tool whose validated arguments supply the node's output. */
+export interface NodeOutputTool {
+  name: string;
+  description: string;
+  /** Required output fields. A single field is returned as its value. */
+  parameters: Readonly<Record<string, JSONSchema>>;
+  execute?: never;
+}
+
+export interface NodeOptions {
   client: LLMClient;
   model: string;
   system: string;
-  prompt: (input: I) => string;
-  tool: (input: I) => AnyTool;
+  outputTool: NodeOutputTool | ((prompt: string) => AnyTool | NodeOutputTool);
 }
 
-export class Node<I, O> {
+export class Node<O> {
   readonly #client: LLMClient;
   readonly #model: string;
   readonly #system: string;
-  readonly #prompt: (input: I) => string;
-  readonly #tool: (input: I) => AnyTool;
+  readonly #outputTool: (prompt: string) => AnyTool | NodeOutputTool;
 
-  constructor(options: NodeOptions<I>) {
+  constructor(options: NodeOptions) {
     this.#client = options.client;
     this.#model = options.model;
     this.#system = options.system;
-    this.#prompt = options.prompt;
-    this.#tool = options.tool;
+    const { outputTool } = options;
+    this.#outputTool = typeof outputTool === "function" ? outputTool : () => outputTool;
   }
 
-  async run(input: I): Promise<O> {
+  async run(prompt: string): Promise<O> {
     const result = await run({
       client: this.#client,
       model: this.#model,
       messages: [
         { role: "system", content: [{ type: "text", text: this.#system }] },
-        { role: "user", content: [{ type: "text", text: this.#prompt(input) }] },
+        { role: "user", content: [{ type: "text", text: prompt }] },
       ],
-      tools: [this.#tool(input)],
+      tools: [resolveTool(this.#outputTool(prompt))],
       maxTurns: 1,
     });
 
@@ -52,4 +61,19 @@ export class Node<I, O> {
 
     return toolResult.details as O;
   }
+}
+
+function resolveTool(tool: AnyTool | NodeOutputTool): AnyTool {
+  if (tool.execute !== undefined) return tool;
+
+  const { name, description, parameters } = tool;
+  const properties = { ...parameters };
+  const required = Object.keys(properties);
+
+  return defineTool<Record<string, unknown>>({
+    name,
+    description,
+    parameters: { type: "object", properties, required, additionalProperties: false },
+    execute: (args) => jsonResult(required.length === 1 ? args[required[0]!] : args),
+  });
 }

@@ -22,10 +22,9 @@ const node = new Node({
   client,
   model: "test-model",
   system: "Answer once.",
-  prompt: (input) => `Question: ${input.question}`,
-  tool: () => answer,
+  outputTool: () => answer,
 });
 
-const output = await node.run({ question: "Is the workflow subpath wired?" });
+const output = await node.run("Question: Is the workflow subpath wired?");
 if (output.value !== "ok") throw new Error("the workflow subpath did not return the tool result details");
 console.log(`workflow subpath ok: ${output.value}`);

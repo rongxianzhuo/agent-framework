@@ -533,6 +533,34 @@ when the strategy is created.
 The split exists so that importing the loop does not load an HTTP adapter. Import
 the subpath you actually use.
 
+## Workflow node output tools
+
+For a `Node` that returns values supplied by the model, set `outputTool` to a declaration
+with `name`, `description`, and a `parameters` map. Pass the complete user prompt
+to `run()`.
+
+```ts
+import { Node } from "agent-framework/workflow";
+
+const node = new Node<number>({
+  client,
+  model,
+  system: "Call guess_number once with an integer near the middle of the range.",
+  outputTool: {
+    name: "guess_number",
+    description: "Submit one integer guess.",
+    parameters: { guess: { type: "integer" } },
+  },
+});
+
+const guess = await node.run("Guess between 1 and 100.");
+```
+
+The generated tool requires every declared field and rejects extra fields.
+`run()` returns the value of a single field and returns an object for other field
+counts. An `outputTool` callback receives the same prompt string and can return a
+declaration or a full `defineTool(...)` definition for custom execution.
+
 ## The message model
 
 A transcript is an array of messages with one of four roles:

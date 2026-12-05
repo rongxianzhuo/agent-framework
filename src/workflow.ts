@@ -1,1 +1,1 @@
-export { Node, type NodeOptions } from "./workflow/node.js";
+export { Node, type NodeOptions, type NodeOutputTool } from "./workflow/node.js";
