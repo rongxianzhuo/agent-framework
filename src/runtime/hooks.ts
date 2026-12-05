@@ -1,5 +1,5 @@
 /**
- * Hooks: the four places an embedding agent gets to intervene in a run.
+ * Hooks let an embedding agent intervene in a run.
  *
  * The core stays policy-free — it does not know how much context a model can
  * afford, whether a tool is allowed to touch the filesystem, or whether a file
@@ -12,6 +12,7 @@
  *                      This is where permission prompts live.
  *   onToolResult     — rewrite a result after the tool ran. Truncation,
  *                      redaction, reformatting for a UI.
+ *   onAfterTools     — return a local reply after a turn's tools have finished.
  *   onTurnEnd        — rewrite the transcript after a turn completed, when the
  *                      response and any tool results are already part of it.
  *                      Context compression lives here: the request that just
@@ -29,6 +30,7 @@
  * - `onToolCall` **short-circuits**: the first hook that returns a decision wins.
  *   A permission guard must not be overridable by a later hook that means to
  *   allow, so "deny" is final once said.
+ * - `onAfterTools` **short-circuits**: the first reply completes the run.
  *
  * A hook that throws fails the run with `kind: "hook"`. It does not fall through
  * and it does not fall back to "allowed": a guard that crashes is not a guard,
@@ -46,6 +48,7 @@ import {
   type Message,
   type ToolCall,
   type ToolResult,
+  type ToolResultMessage,
 } from "../core/messages.js";
 
 // ---------------------------------------------------------------------------
@@ -143,16 +146,30 @@ export type ToolResultHook = (
   context: ToolResultContext,
 ) => ToolResult | void | undefined | Promise<ToolResult | void | undefined>;
 
+export interface AfterToolsContext {
+  /** 1-based turn index within the run. */
+  turn: number;
+  /** A snapshot of this turn's tool results in call order. Opaque details retain their ownership. */
+  results: readonly ToolResultMessage[];
+  signal: AbortSignal | undefined;
+}
+
+/** A local assistant reply, or no decision to continue the run normally. */
+export type AfterToolsDecision = { reply: string } | void;
+
+export type AfterToolsHook = (
+  context: AfterToolsContext,
+) => AfterToolsDecision | Promise<AfterToolsDecision>;
+
 export interface TurnEndContext {
   /** 1-based turn index within the run. */
   turn: number;
   /**
-   * The transcript as it stands after this turn: the assistant response, and
-   * every tool result the turn produced. This is what the next request would
-   * send, so it is also the right thing to measure.
+   * The transcript after this turn, including tool results and any local reply.
+   * This is what the next request would send if the run continues.
    */
   messages: readonly Message[];
-  /** The response that ended this turn, with the usage the provider reported. */
+  /** The model response for this turn, with the usage the provider reported. */
   message: AssistantMessage;
   signal: AbortSignal | undefined;
 }
@@ -174,6 +191,7 @@ export interface RunHooks {
   onBeforeRequest?: BeforeRequestHook | readonly BeforeRequestHook[];
   onToolCall?: ToolCallHook | readonly ToolCallHook[];
   onToolResult?: ToolResultHook | readonly ToolResultHook[];
+  onAfterTools?: AfterToolsHook | readonly AfterToolsHook[];
   onTurnEnd?: TurnEndHook | readonly TurnEndHook[];
 }
 
@@ -184,7 +202,7 @@ export interface RunHooks {
 /** A hook threw. Carried out of the loop as a `hook` error rather than swallowed. */
 export class HookError extends Error {
   constructor(
-    readonly hook: "onBeforeRequest" | "onToolCall" | "onToolResult" | "onTurnEnd",
+    readonly hook: "onBeforeRequest" | "onToolCall" | "onToolResult" | "onAfterTools" | "onTurnEnd",
     override readonly cause: unknown,
   ) {
     const detail = cause instanceof Error ? cause.message : String(cause);
@@ -212,6 +230,8 @@ export interface ResolvedHooks {
   toolCall(context: ToolCallContext): Promise<ToolCallDecision>;
   /** Run `onToolResult` in order. Returns the execution with the result applied. */
   toolResult(context: ToolResultContext): Promise<ToolResult>;
+  /** Run `onAfterTools` until one supplies a reply. */
+  afterTools(context: AfterToolsContext): Promise<string | undefined>;
   /** Run `onTurnEnd` in order. Returns the transcript to continue from. */
   turnEnd(context: TurnEndContext): Promise<readonly Message[]>;
 }
@@ -223,6 +243,7 @@ export function hasHooks(hooks: RunHooks | undefined): boolean {
     (hooks.onBeforeRequest !== undefined ||
       hooks.onToolCall !== undefined ||
       hooks.onToolResult !== undefined ||
+      hooks.onAfterTools !== undefined ||
       hooks.onTurnEnd !== undefined)
   );
 }
@@ -233,6 +254,7 @@ export function resolveHooks(hooks: RunHooks | undefined): ResolvedHooks {
   const before = toArray(hooks.onBeforeRequest);
   const call = toArray(hooks.onToolCall);
   const after = toArray(hooks.onToolResult);
+  const afterTools = toArray(hooks.onAfterTools);
   const ended = toArray(hooks.onTurnEnd);
 
   return {
@@ -285,6 +307,26 @@ export function resolveHooks(hooks: RunHooks | undefined): ResolvedHooks {
       return result;
     },
 
+    async afterTools(context) {
+      if (afterTools.length === 0 || context.signal?.aborted) return undefined;
+      // Detach transcript data in the same way as onBeforeRequest.
+      const results = copyMessages(context.results) as ToolResultMessage[];
+      for (const hook of afterTools) {
+        if (context.signal?.aborted) return undefined;
+        try {
+          const decision = await hook({ ...context, results });
+          if (decision === undefined) continue;
+          if (typeof decision?.reply !== "string") {
+            throw new TypeError("Expected a decision with a string reply.");
+          }
+          return decision.reply;
+        } catch (thrown) {
+          throw new HookError("onAfterTools", thrown);
+        }
+      }
+      return undefined;
+    },
+
     async turnEnd(context) {
       let messages = context.messages;
       for (const hook of ended) {
@@ -310,6 +352,9 @@ const NO_HOOKS: ResolvedHooks = {
   },
   async toolResult(context) {
     return context.result;
+  },
+  async afterTools() {
+    return undefined;
   },
   async turnEnd(context) {
     return context.messages;

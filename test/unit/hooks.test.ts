@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  Agent,
   defineTool,
   describeTranscriptProblems,
   findTranscriptProblems,
@@ -25,6 +26,131 @@ const echo = defineTool<{ text: string }>({
 });
 
 const toolCallTurn = { toolCalls: [{ id: "c1", name: "echo", args: { text: "a" } }] };
+
+describe("onAfterTools", () => {
+  it.each([true, false])("replies once after the full batch with parallelTools=%s", async (parallelTools) => {
+    const usage = { inputTokens: 6, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 10 };
+    const client = fauxClient({ turns: [{
+      usage,
+      toolCalls: [...toolCallTurn.toolCalls, { id: "c2", name: "echo", args: { text: "b" } }],
+    }] });
+    const events: AgentEvent[] = [];
+    const rewritten: string[] = [];
+    let finishSecond: () => void;
+    const secondRewritten = new Promise<void>((resolve) => { finishSecond = resolve; });
+    let decisions = 0;
+    let ended = 0;
+    const localReply = {
+      role: "assistant", content: [{ type: "text", text: "Local answer" }], toolCalls: [], stopReason: "stop",
+    };
+
+    const result = await run({
+      client,
+      model: "m",
+      messages: [hello],
+      tools: [echo],
+      maxTurns: 1,
+      parallelTools,
+      onEvent: (event) => { events.push(event); },
+      hooks: {
+        onToolResult: async ({ call }) => {
+          if (parallelTools && call.id === "c1") await secondRewritten;
+          rewritten.push(call.id);
+          if (call.id === "c2") finishSecond();
+          return textResult(`rewritten ${call.id}`);
+        },
+        onAfterTools: ({ turn, results }) => {
+          decisions += 1;
+          expect(turn).toBe(1);
+          expect(results.map(({ toolCallId }) => toolCallId)).toEqual(["c1", "c2"]);
+          expect(results.map(({ content }) => content)).toEqual([
+            [{ type: "text", text: "rewritten c1" }], [{ type: "text", text: "rewritten c2" }],
+          ]);
+          expect(events.filter((event) => event.type === "tool_end").map((event) => event.toolCallId)).toEqual(["c1", "c2"]);
+          return { reply: "Local answer" };
+        },
+        onTurnEnd: ({ messages, message }) => {
+          ended += 1;
+          expect(message.usage).toEqual(usage);
+          expect(messages.at(-1)).toEqual(localReply);
+        },
+      },
+    });
+
+    expect(rewritten).toEqual(parallelTools ? ["c2", "c1"] : ["c1", "c2"]);
+    expect(decisions).toBe(1);
+    expect(ended).toBe(1);
+    expect(client.requests).toHaveLength(1);
+    expect(result).toMatchObject({ stopReason: "completed", turns: 1, usage });
+    expect(result.messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult", "toolResult", "assistant"]);
+    expect(result.messages.at(-1)).toEqual(localReply);
+    expect(events.slice(-4)).toMatchObject([
+      { type: "text_delta", turn: 1, text: "Local answer" },
+      { type: "assistant_message", turn: 1, message: localReply },
+      { type: "turn_end", turn: 1, toolCallCount: 2 },
+      { type: "run_end", stopReason: "completed" },
+    ]);
+  });
+
+  it("continues after a declined batch and keeps a later local reply in Agent history", async () => {
+    const client = fauxClient({ turns: [
+      toolCallTurn,
+      { toolCalls: [{ id: "c2", name: "echo", args: { text: "b" } }] },
+      { text: "follow-up" },
+    ] });
+    const seen: string[] = [];
+    const agent = new Agent({
+      client,
+      model: "m",
+      system: "Answer the user.",
+      tools: [echo],
+      hooks: { onAfterTools: [
+        ({ turn, results }) => { seen.push(`${turn}:${results[0]?.toolCallId}`); },
+        ({ turn }) => turn === 2 ? { reply: "Finished locally" } : undefined,
+        ({ turn }) => { seen.push(`fallback:${turn}`); },
+      ] },
+    });
+
+    const result = await agent.run("Call both tools.");
+    expect(result).toMatchObject({ stopReason: "completed", turns: 2 });
+    expect(client.requests).toHaveLength(2);
+    expect(agent.messages.at(-1)).toMatchObject({ role: "assistant", content: [{ text: "Finished locally" }] });
+
+    const followUp = await agent.run("What happened?");
+    expect(followUp.stopReason).toBe("completed");
+    expect(client.requests[2]?.messages.at(-2)).toMatchObject({ role: "assistant", content: [{ text: "Finished locally" }] });
+    expect(seen).toEqual(["1:c1", "fallback:1", "2:c2"]);
+  });
+
+  it("reports a hook failure without sending another request", async () => {
+    const client = fauxClient({ turns: [toolCallTurn] });
+    const result = await run({
+      client, model: "m", messages: [hello], tools: [echo],
+      hooks: { onAfterTools: () => { throw new Error("reply failed"); } },
+    });
+
+    expect(result).toMatchObject({ stopReason: "error", error: { kind: "hook", message: expect.stringContaining("onAfterTools") } });
+    expect(client.requests).toHaveLength(1);
+    expect(result.messages.at(-1)?.role).toBe("toolResult");
+  });
+
+  it("keeps completed tool results when cancelled during the hook", async () => {
+    const client = fauxClient({ turns: [toolCallTurn] });
+    const controller = new AbortController();
+    const result = await run({
+      client, model: "m", messages: [hello], tools: [echo], signal: controller.signal,
+      hooks: { onAfterTools: ({ signal }) => {
+        expect(signal).toBe(controller.signal);
+        controller.abort();
+        return { reply: "Cancelled reply" };
+      } },
+    });
+
+    expect(result).toMatchObject({ stopReason: "aborted", turns: 1 });
+    expect(client.requests).toHaveLength(1);
+    expect(result.messages.at(-1)?.role).toBe("toolResult");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // onBeforeRequest

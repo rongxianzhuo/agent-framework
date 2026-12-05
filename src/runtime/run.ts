@@ -79,7 +79,8 @@ export interface RunOptions {
 
   /**
    * Interception points for the embedding agent: rewrite the request, deny a
-   * tool call, rewrite a tool result. Omit for a plain loop.
+   * tool call, rewrite a tool result, or reply after tools finish. Omit for a
+   * plain loop.
    *
    * A hook that throws ends the run with `kind: "hook"` rather than falling
    * through, so a broken permission guard cannot turn into an open door.
@@ -333,7 +334,6 @@ export async function run(options: RunOptions): Promise<RunResult> {
     }
 
     // --- assemble the results, in call order -------------------------------
-    let toolCallCount = 0;
     for (const [index, execution] of executions.entries()) {
       const call = assistant.toolCalls[index]!;
 
@@ -344,7 +344,6 @@ export async function run(options: RunOptions): Promise<RunResult> {
       // An unknown tool or invalid arguments still produce a result: the model
       // needs to see why its call failed so it can correct course next turn.
       messages.push(execution.message);
-      toolCallCount += 1;
 
       await emit({
         type: "tool_end",
@@ -361,11 +360,38 @@ export async function run(options: RunOptions): Promise<RunResult> {
       }
     }
 
-    await emit({ type: "turn_end", turn: turns, toolCallCount });
+    let reply: string | undefined;
+    if (hookOptions?.onAfterTools !== undefined) {
+      const results = executions.map((execution) => execution.message);
+      const cancellation = "The run was cancelled while deciding how to reply after tools.";
+      try {
+        reply = await hooks.afterTools({ turn: turns, results, signal });
+      } catch (thrown) {
+        if (signal?.aborted) return finish("aborted", abortedError(cancellation));
+        if (thrown instanceof HookError) return finish("error", thrown.toNormalized());
+        throw thrown;
+      }
+      if (signal?.aborted) return finish("aborted", abortedError(cancellation));
+    }
+
+    if (reply !== undefined) {
+      const message: AssistantMessage = {
+        role: "assistant",
+        content: [{ type: "text", text: reply }],
+        toolCalls: [],
+        stopReason: "stop",
+      };
+      messages.push(message);
+      await emit({ type: "text_delta", turn: turns, text: reply });
+      await emit({ type: "assistant_message", turn: turns, message });
+    }
+
+    await emit({ type: "turn_end", turn: turns, toolCallCount: executions.length });
 
     const ended = await runTurnEndHooks(messages, assistant, turns, hooks, signal);
     if (ended.kind === "error") return finish("error", ended.error);
     messages = ended.messages;
+    if (reply !== undefined) return finish("completed");
   }
 
   return finish("maxTurns");

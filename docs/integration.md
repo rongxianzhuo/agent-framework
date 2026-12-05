@@ -1159,12 +1159,27 @@ Note what this hook *cannot* do: it sees tool output only. The user's own messag
 and the model's tool-call arguments pass through untouched, so a redaction policy
 that must cover those belongs in `onBeforeRequest` instead.
 
+### `onAfterTools` — reply after a batch of tools
+
+`onAfterTools({ turn, results, signal })` runs once after a tool-calling turn's
+results have been written to the transcript. It sees the current batch in call
+order after `onToolResult`, including failed or denied calls. Tool batches that
+run in parallel follow the same ordering.
+
+Return `{ reply: string }` to append a local assistant message, emit the usual
+`text_delta` and `assistant_message` events on the current turn, and complete the
+run without another model turn. Return nothing to continue. `onTurnEnd` still
+runs once and sees the local reply in `messages`. Its `message` is the actual
+model response for the turn, which keeps request counts and usage accurate.
+Any configured turn-end compression still applies.
+
 ### Composition
 
-- `onBeforeRequest` and `onToolResult` **chain**: give an array and each sees the
-  previous one's output.
+- `onBeforeRequest`, `onToolResult`, and `onTurnEnd` **chain**: give an array and
+  each sees the previous one's output.
 - `onToolCall` **short-circuits**: the first hook that returns a decision wins. A
   guard that says no must not be overridable by a later hook that wants to allow.
+- With an array of `onAfterTools` hooks, the first reply wins.
 - A hook that throws ends the run with `kind: "hook"`. It does not fall through to
   "allowed": a guard that crashes is not a guard.
 

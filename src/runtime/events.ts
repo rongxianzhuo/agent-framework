@@ -10,7 +10,7 @@ import type { NormalizedError } from "../core/errors.js";
  * need to tell them apart to decide whether to continue.
  */
 export type RunStopReason =
-  /** The model produced a response with no tool calls. */
+  /** The model finished without tool calls, or `onAfterTools` supplied a local reply. */
   | "completed"
   /** `maxTurns` was reached while the model still wanted to run tools. */
   | "maxTurns"

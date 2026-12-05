@@ -439,7 +439,8 @@ request that just finished, and `messages` is what the next request would send. 
 framework validates either replacement before committing it.
 
 `onToolCall` can also return `{ result }` to answer without running the tool,
-which is how caching and test stubs work.
+which is how caching and test stubs work. `onAfterTools` sees the whole batch of
+tool results and can return `{ reply }` to finish with a local assistant message.
 
 ## Testing without a model
 
