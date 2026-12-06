@@ -36,15 +36,19 @@ describe("Agent JSON history", () => {
     expect(agent.lastRequest).toBeUndefined();
     await agent.run("new question");
     expect(client.requests[0]?.messages.slice(1)).toEqual([...previous, user("new question")]);
+    expect(await saved(path)).toEqual(previous);
+    await agent.save();
     expect((await saved(path)).map(m => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
     await agent.run("another question");
+    expect(await saved(path)).toHaveLength(4);
+    await agent.save();
     expect(await saved(path)).toHaveLength(6);
     const restored = new Agent({ client, model: "test", system: "different system", historyFile: path });
     expect(stored(restored.messages.slice(1))).toEqual(await saved(path));
     expect(restored.messages[0]?.content).toEqual([{ type: "text", text: "different system" }]);
   });
 
-  it("creates a missing history file only after a completed run", async () => {
+  it("creates a missing history file only when save is called", async () => {
     const path = join(directory, "new.json");
     const agent = new Agent({ system: "test prompt", client: fauxClient({ turns: [{ text: "answer" }] }), model: "test", historyFile: path });
     await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
@@ -53,7 +57,14 @@ describe("Agent JSON history", () => {
         await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
       }
     } });
+    await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    await agent.save();
     expect(await saved(path)).toHaveLength(2);
+  });
+
+  it("requires a history file to save", async () => {
+    const agent = new Agent({ system: "test prompt", client: fauxClient({ turns: [] }), model: "test" });
+    await expect(agent.save()).rejects.toThrow("historyFile");
   });
 
   it("supports relative paths and UTF-8 BOMs", async () => {
@@ -76,7 +87,7 @@ describe("Agent JSON history", () => {
     expect(await readFile(path, "utf8")).toBe(content);
   });
 
-  it("does not persist a failed request; a successful retry commits the original input once", async () => {
+  it("can save a failed request's input and continue it later", async () => {
     const path = join(directory, "retry.json");
     const initial = [user("prior"), assistant("prior answer")];
     await writeFile(path, JSON.stringify(initial));
@@ -85,12 +96,16 @@ describe("Agent JSON history", () => {
     ] }), model: "test", historyFile: path });
     expect((await agent.run("question")).stopReason).toBe("error");
     expect(await saved(path)).toEqual(initial);
+    await agent.save();
+    expect(await saved(path)).toEqual(stored(agent.messages));
+    expect((await saved(path))[2]).toEqual(user("question"));
     await agent.run();
+    await agent.save();
     expect((await saved(path)).map(m => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
     expect((await saved(path))[2]).toEqual(user("question"));
   });
 
-  it("waits through maxTurns and persists all tool messages only after continuation completes", async () => {
+  it("can save a tool batch at maxTurns and continue it later", async () => {
     const path = join(directory, "tool.json");
     const tool = defineTool({ name: "read", description: "Read.", parameters: { type: "object" }, execute: () => textResult("contents") });
     const agent = new Agent({ system: "test prompt", client: fauxClient({ turns: [
@@ -98,7 +113,10 @@ describe("Agent JSON history", () => {
     ] }), model: "test", historyFile: path, tools: [tool] });
     expect((await agent.run("read", { maxTurns: 1 })).stopReason).toBe("maxTurns");
     await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    await agent.save();
+    expect((await saved(path)).map(m => m.role)).toEqual(["user", "assistant", "toolResult"]);
     await agent.run();
+    await agent.save();
     expect((await saved(path)).map(m => m.role)).toEqual(["user", "assistant", "toolResult", "assistant"]);
   });
 
@@ -113,6 +131,24 @@ describe("Agent JSON history", () => {
     agent.reset();
     await expect(agent.run("listener", { onEvent: () => { throw new Error("UI failed"); } })).rejects.toThrow("UI failed");
     expect(await saved(path)).toEqual([]);
+  });
+
+  it("preserves the previous file when a tool call is missing its result", async () => {
+    const path = join(directory, "unfinished-tool.json");
+    const previous = [user("earlier question"), assistant("earlier answer")];
+    await writeFile(path, JSON.stringify(previous));
+    const tool = defineTool({ name: "read", description: "Read.", parameters: { type: "object" }, execute: () => textResult("contents") });
+    const client = fauxClient({ turns: [{ toolCalls: [{ id: "c1", name: "read", args: {} }] }] });
+    const agent = new Agent({ client, model: "test", system: "test prompt", historyFile: path, tools: [tool] });
+    const controller = new AbortController();
+    const result = await agent.run("read", {
+      signal: controller.signal,
+      onEvent: (event) => { if (event.type === "tool_start") controller.abort(); },
+    });
+
+    expect(result.stopReason).toBe("aborted");
+    await expect(agent.save()).rejects.toThrow("no result after it");
+    expect(await saved(path)).toEqual(previous);
   });
 
   it("saves only conversation fields and restores images and parallel tool results", async () => {
@@ -130,6 +166,7 @@ describe("Agent JSON history", () => {
     await agent.run([{ type: "image", url: "https://example.com/image.png" }], { onEvent: async event => {
       if (event.type === "tool_end" || event.type === "run_end") expect(await saved(path)).toEqual([]);
     } });
+    await agent.save();
     const archive = await saved(path);
     expect(archive).toEqual(stored(agent.messages));
     expect(archive.map(m => m.role)).toEqual(["user", "assistant", "toolResult", "toolResult", "assistant"]);
@@ -160,6 +197,7 @@ describe("Agent JSON history", () => {
     } });
     await agent.run("actual new input");
     expect(agent.messages[0]).toEqual(user("synthetic summary"));
+    await agent.save();
     const archive = await saved(path);
     expect(archive).toEqual(stored(agent.messages));
     expect(archive[0]).toEqual(user("synthetic summary"));
@@ -167,18 +205,19 @@ describe("Agent JSON history", () => {
     expect(JSON.stringify(archive)).not.toContain("original answer");
   });
 
-  it("retains messages after a save failure and saves the full context on the next completed run", async () => {
+  it("reports write failures and lets the caller retry without running the model again", async () => {
     const parent = join(directory, "create-parent-later");
     const path = join(parent, "history.json");
-    const client = fauxClient({ turns: [{ text: "answer" }, { text: "next answer" }] });
+    const client = fauxClient({ turns: [{ text: "answer" }] });
     const agent = new Agent({ system: "test prompt", client, model: "test", historyFile: path });
-    await expect(agent.run("question")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(agent.run("question")).resolves.toMatchObject({ stopReason: "completed" });
+    await expect(agent.save()).rejects.toMatchObject({ code: "ENOENT" });
     expect(agent.messages).toHaveLength(3);
     await mkdir(parent);
-    await agent.run("next question");
+    await agent.save();
     expect(await saved(path)).toEqual(stored(agent.messages));
-    expect(await saved(path)).toHaveLength(4);
-    expect(client.requests).toHaveLength(2);
+    expect(await saved(path)).toHaveLength(2);
+    expect(client.requests).toHaveLength(1);
   });
 
   it("ignores non-serializable tool details when saving", async () => {
@@ -189,22 +228,33 @@ describe("Agent JSON history", () => {
       { toolCalls: [{ id: "c1", name: "read", args: {} }] }, { text: "done" },
     ] }), model: "test", historyFile: path, tools: [tool] });
     expect((await agent.run("read")).stopReason).toBe("completed");
+    await agent.save();
     expect(await saved(path)).toHaveLength(4);
     expect((await saved(path))[2]).not.toHaveProperty("details");
   });
 
-  it("saves the replaced context on the next completed run", async () => {
+  it("saves replaced context without running the model", async () => {
     const path = join(directory, "reset.json");
     const previous = [user("previous"), assistant("answer")];
     await writeFile(path, JSON.stringify(previous));
-    const agent = new Agent({ client: fauxClient({ turns: [{ text: "new answer" }] }), model: "test", system: "system", historyFile: path });
+    const agent = new Agent({ client: fauxClient({ turns: [] }), model: "test", system: "system", historyFile: path });
     agent.reset();
     expect(agent.messages.map(m => m.role)).toEqual(["system"]);
     agent.replaceMessages("replacement prompt", [user("external context")]);
     expect(await saved(path)).toEqual(previous);
-    await agent.run("new input");
+    await agent.save();
     expect(await saved(path)).toEqual(stored(agent.messages));
-    expect((await saved(path))[0]).toEqual(user("external context"));
-    expect((await saved(path))[1]).toEqual(user("new input"));
+    expect(await saved(path)).toEqual([user("external context")]);
+  });
+
+  it("writes concurrent saves in call order", async () => {
+    const path = join(directory, "concurrent-saves.json");
+    const agent = new Agent({ client: fauxClient({ turns: [] }), model: "test", system: "system", historyFile: path });
+    agent.replaceMessages("system", [user("first snapshot")]);
+    const first = agent.save();
+    agent.replaceMessages("system", [user("second snapshot")]);
+    await Promise.all([first, agent.save()]);
+
+    expect(await saved(path)).toEqual([user("second snapshot")]);
   });
 });

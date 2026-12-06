@@ -346,6 +346,7 @@ describe("the bundled strategy inside an Agent", () => {
       });
 
       await agent.run("first");
+      await agent.save();
       const saved = JSON.parse(await readFile(file, "utf8")) as Message[];
       expect(saved.every((message) => message.role !== "system")).toBe(true);
       expect(JSON.stringify(saved)).toContain("persisted summary");

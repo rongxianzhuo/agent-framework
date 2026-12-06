@@ -39,8 +39,8 @@ argument.
   file tools perform I/O only when explicitly registered and executed.
 - **Data in, data out.** `run` returns the full message list rather than hiding
   state internally. Hooks can explicitly replace that history. The optional
-  `Agent` class retains the resulting list per instance and can save completed
-  conversations to an explicitly configured JSON file.
+  `Agent` class retains the resulting list per instance and provides `save()`
+  to write it to an explicitly configured JSON file.
 - **Small surface.** Message types, tools, `run`, an `Agent` class, a few hooks.
 
 Provider adapters live under `src/providers/`. `src/` is the only place allowed
@@ -158,18 +158,19 @@ const result = await agent.run("What is my name?");
 
 `Agent` accepts tools, hooks and generation defaults. Each call can supply
 `onEvent`, `signal` and other execution overrides. It has no terminal or rendering
-logic. Set `historyFile` to load and save conversation history automatically:
+logic. Set `historyFile` to load conversation history at construction. Call
+`save()` when you want to persist the current transcript.
 
 ```ts
 const agent = new Agent({ client, model: "your-model", system: "Be helpful.",
   historyFile: "./history.json" });
-await agent.run("Hello"); // Resolves after the completed exchange is saved.
+await agent.run("Hello");
+await agent.save();
 ```
 
 The file contains a JSON `Message[]` without system messages. A missing file
-starts an empty conversation; its parent directory must already exist. Only a
-`completed` run saves the full current history, including tool calls and results. Failed,
-aborted or turn-limited runs stay in memory until successfully continued. Context
+starts an empty conversation. `save()` writes the full current history, including
+paired tool calls and results, and requires an existing parent directory. Context
 compression is reflected in the saved history. See
 [history persistence](docs/integration.md#json-history-persistence) for details.
 
@@ -354,11 +355,10 @@ transcript, the strategy checks the usage the provider just reported. Once it
 reaches the threshold, the oldest part of the conversation is replaced by one
 summary message placed directly after the system prompt, and the recent messages
 are kept verbatim. Measuring at that moment uses the exact cost of the request that
-just finished, so the history `Agent` stores and `historyFile` persists is already
-the compressed one. A summary request that fails leaves history untouched and the
-run continues; `onError` reports it and `onCompress` reports each successful
-replacement, for logging or a UI. The summary is an ordinary message, so
-`historyFile` persists it and later compressions fold it into the next summary.
+just finished. A summary request that fails leaves history untouched and the run
+continues. `onError` reports failures and `onCompress` reports successful
+replacements. The summary is an ordinary message that `agent.save()` writes with
+the rest of the transcript. Later compressions fold it into the next summary.
 Omit `contextCompression` or set it to `null` to disable compression.
 
 You can also supply your own strategy:

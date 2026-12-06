@@ -12,7 +12,7 @@ export interface AgentOptions extends Omit<RunOptions, "messages" | "signal"> {
   system: string;
   /** Omit or set null to disable automatic context compression. */
   contextCompression?: ContextCompressionStrategy | null;
-  /** Load history and save the full non-system transcript after each completed run. */
+  /** Load history on construction and set the destination for `save()`. */
   historyFile?: string;
 }
 
@@ -46,6 +46,7 @@ export class Agent {
   #messages: Message[];
   #lastRequest: LastRequestInfo | undefined;
   #running = false;
+  #pendingSave: Promise<void> = Promise.resolve();
 
   constructor({ system, contextCompression, historyFile, ...defaults }: AgentOptions) {
     const prompt = requireSystemString(system, "new Agent()");
@@ -131,6 +132,18 @@ export class Agent {
     this.#lastRequest = undefined;
   }
 
+  /** Save the current non-system transcript to the configured history file. */
+  async save(): Promise<void> {
+    const path = this.#historyFile;
+    if (path === undefined) throw new Error("Agent.save() requires a historyFile.");
+
+    const messages = this.#messages;
+    this.#assertComplete(messages);
+    const write = this.#pendingSave.then(() => saveHistory(path, messages));
+    this.#pendingSave = write.catch(() => {});
+    await write;
+  }
+
   /**
    * Append user input and execute, or omit input to continue existing history.
    * Returned errors/aborts retain their transcript. An unanswered tool call
@@ -151,9 +164,6 @@ export class Agent {
       if (this.#compression != null) settings.hooks = this.#compressionHooks(settings.hooks, this.#compression);
       const result = await run(settings);
       this.#messages = copyMessages(result.messages);
-      if (this.#historyFile !== undefined && result.stopReason === "completed") {
-        await saveHistory(this.#historyFile, result.messages);
-      }
       return result;
     } finally {
       this.#running = false;

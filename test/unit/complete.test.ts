@@ -206,6 +206,7 @@ describe("Agent.complete", () => {
       const client = fauxClient({ turns: [{ text: "conversation" }, { text: "side" }] });
       const agent = new Agent({ client, model: "test", system: "prompt", historyFile: file });
       await agent.run("first");
+      await agent.save();
       const saved = await readFile(file, "utf8");
 
       await agent.complete([user("side")]);

@@ -287,7 +287,8 @@ flight. Two concurrent `run()` calls remain rejected.
 
 ## JSON history persistence
 
-Pass `historyFile` when constructing an Agent:
+Pass `historyFile` when constructing an Agent, then call `save()` when you want
+to write the current conversation.
 
 ```ts
 const agent = new Agent({
@@ -297,6 +298,7 @@ const agent = new Agent({
   historyFile: "./history.json",
 });
 await agent.run("Hello");
+await agent.save();
 ```
 
 Construction synchronously loads a UTF-8 JSON array of framework messages without
@@ -304,12 +306,10 @@ system messages. The current system prompt is prepended in memory. A missing
 file starts empty; the parent directory must already exist. Relative paths are
 resolved at construction. Invalid JSON or incomplete tool-call/result pairs throw.
 
-After each run with `stopReason: "completed"`, Agent saves the full
-`result.messages` array, excluding system messages, by overwriting the file.
-The prompt is deliberately not in it: the file holds the turns, and the prompt
-comes from the constructor's `system` option or from `replaceMessages()`. A file
-and a prompt recombine into a conversation, which is why `replaceMessages()` takes
-them as two arguments.
+`save()` snapshots the current transcript when called and overwrites the file
+with the non-system messages. The system prompt comes from the constructor's
+`system` option or from `replaceMessages()`. A file and a prompt recombine into a
+conversation, which is why `replaceMessages()` takes them as two arguments.
 Each saved message contains only the applicable fields from `role`, `content`,
 `toolCalls`, `toolCallId` and `toolName`. Content blocks (including images and
 thinking signatures) and tool-call arguments remain intact. Usage, model,
@@ -317,19 +317,17 @@ provider, tool details, `stopReason` and `isError` are omitted. Loading infers
 assistant `stopReason` as `toolUse` or `stop` and defaults tool-result `isError`
 to `false`; original error flags are not restored, but error text stays in
 `content`. Older files with extra fields can still be loaded.
-Context compression and
-permanent history replacements are reflected in the next saved snapshot.
-`reset()` and `replaceMessages()` change memory immediately; the file is updated
-only after the next completed run.
+`run()`, `reset()` and `replaceMessages()` update the in-memory transcript. Await
+`agent.run()` before saving its new messages. For example, check `stopReason`
+before calling `save()` if your application only wants to archive completed runs.
+Snapshot contents reflect any compression and history replacements already
+applied in memory.
 
-Failed, cancelled and turn-limited runs do not write the file. Their messages
-remain in memory and will be included if a later continuation completes.
-Await `agent.run()` to wait for saving; `run_end` fires before the write.
-JSON serialization and filesystem errors reject `agent.run()`, while the
-completed transcript remains available in `agent.messages`. Data must be
-JSON-compatible; standard `JSON.stringify` behavior applies. Writes are ordinary
-file overwrites, without atomic replacement or concurrent-writer coordination.
-Omit `historyFile` for in-memory behavior without file I/O.
+`save()` requires a configured `historyFile` and a transcript whose tool calls
+and results are paired. Serialization and filesystem errors reject `save()`.
+The transcript remains available in `agent.messages` so you can retry. Saves
+on the same Agent write in call order. Applications sharing a file across
+multiple instances must coordinate those writes.
 
 ## Image understanding
 
@@ -490,14 +488,11 @@ conversation had actually become. Requiring `model` keeps the cost of a summary
 visible in the configuration instead of inheriting it silently.
 
 The result is `[system, summary, ...kept]`, produced at the end of the turn that
-crossed the threshold, so the history `Agent` stores and persists is already the
-compressed one. The summary is a single `user` message
-starting with `[Earlier conversation summary]`, placed directly after the system
-prompt. It is an ordinary message rather than part of the system prompt so that it
-survives `saveHistory()`, which drops system messages, and `replaceMessages()`,
-which takes the prompt separately. Because it is ordinary, the next compression
-folds it into the following summary, so the transcript never accumulates more than
-one.
+crossed the threshold. The summary is a single `user` message starting with
+`[Earlier conversation summary]`, placed directly after the system prompt.
+`agent.save()` includes that message in the saved transcript, and
+`replaceMessages()` can restore it alongside the other conversation messages.
+The next compression folds it into the following summary.
 
 The cut is chosen so that the kept region never starts with a tool result whose
 call was dropped; the boundary moves back to the owning assistant message.

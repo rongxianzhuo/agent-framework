@@ -98,6 +98,7 @@ export async function useAgent(historyFile: string): Promise<void> {
   await agent.run("Read a.ts");
   await agent.run([{ type: "text", text: "What changed?" }]);
   await agent.run();
+  await agent.save();
 
   const transcript: Message[] = agent.messages; // snapshot, safe to keep
   agent.replaceMessages(agent.system, transcript.slice(1));

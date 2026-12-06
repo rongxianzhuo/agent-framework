@@ -15,6 +15,8 @@ const agent = new Agent({
 });
 assert.equal(agent.messages.length, 3);
 assert.equal((await agent.run("New question")).stopReason, "completed");
+assert.deepEqual(JSON.parse(await readFile(historyFile, "utf8")), seed);
+await agent.save();
 const archive = JSON.parse(await readFile(historyFile, "utf8"));
 assert.equal(archive.length, 4);
 assert.ok(archive.every(message => message.role !== "system"));

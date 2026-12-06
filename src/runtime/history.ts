@@ -29,7 +29,7 @@ export function loadHistory(path: string): Message[] {
   });
 }
 
-/** Save the completed run's entire current context, excluding system prompts. */
+/** Save the current conversation context, excluding system prompts. */
 export async function saveHistory(path: string, messages: readonly Message[]): Promise<void> {
   const history = messages.filter(message => message.role !== "system").map(message => {
     const { role, content } = message;
