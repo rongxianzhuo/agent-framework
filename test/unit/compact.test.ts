@@ -227,6 +227,43 @@ describe("Agent.compact", () => {
     await running;
   });
 
+  it("blocks a run until it finishes", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "one" }] }),
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: async ({ messages }) => { await gate; return [messages[0]!, ...summary()]; },
+      },
+    });
+    agent.replaceMessages(prompt, [user("a"), assistant("b")]);
+
+    const compacting = agent.compact();
+    await Promise.resolve();
+    await expect(agent.run("second")).rejects.toThrow("already running");
+    release?.();
+    expect(await compacting).toBe(true);
+  });
+
+  it("releases the lock when the strategy throws", async () => {
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "one" }] }),
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: () => { throw new Error("boom"); },
+      },
+    });
+    agent.replaceMessages(prompt, [user("a")]);
+
+    await expect(agent.compact()).rejects.toThrow("boom");
+    await expect(agent.run("second")).resolves.toMatchObject({ stopReason: "completed" });
+  });
+
   it("does not write the history file", async () => {
     const { mkdtemp, readFile, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");

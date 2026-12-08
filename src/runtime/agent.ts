@@ -213,19 +213,24 @@ export class Agent {
     if (this.#compression == null) return false;
     this.#assertComplete(this.#messages);
 
-    const context: CompressionContext = {
-      messages: this.messages,
-      usage: this.#lastRequest?.usage,
-      signal: options.signal,
-    };
-    if (context.signal?.aborted) return false;
+    this.#running = true;
+    try {
+      const context: CompressionContext = {
+        messages: this.messages,
+        usage: this.#lastRequest?.usage,
+        signal: options.signal,
+      };
+      if (context.signal?.aborted) return false;
 
-    const compressed = copyMessages([...(await this.#compression.compress(context))]);
-    if (context.signal?.aborted) return false;
-    this.#assertComplete(compressed);
+      const compressed = copyMessages([...(await this.#compression.compress(context))]);
+      if (context.signal?.aborted) return false;
+      this.#assertComplete(compressed);
 
-    this.#messages = compressed;
-    return true;
+      this.#messages = compressed;
+      return true;
+    } finally {
+      this.#running = false;
+    }
   }
 
   #compressionHooks(hooks: RunHooks | undefined, strategy: ContextCompressionStrategy): RunHooks {
