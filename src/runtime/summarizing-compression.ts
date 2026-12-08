@@ -31,12 +31,8 @@ export interface SummarizingCompressionOptions {
    */
   keepRecentMessages?: number;
   /**
-   * The instruction appended to the messages being summarised. Defaults to a
-   * built-in one that discards topics that have ended and keeps open work.
-   *
-   * It is the only text that steers the summariser, so replacing it changes what
-   * a summary contains, not the shape of the request or where the summary lands.
-   * Leading and trailing whitespace is removed; an empty string is rejected.
+   * Replaces the built-in instruction. The request shape and where the summary
+   * lands in the transcript do not change.
    */
   summaryInstruction?: string;
   /**
@@ -86,8 +82,6 @@ const DEFAULT_SUMMARY_INSTRUCTION = [
  * The summary request carries the system prompt, then the dropped messages
  * exactly as they were, then one trailing instruction. The model reads the
  * conversation as it happened under the same instructions the agent ran under.
- * `summaryInstruction` replaces that trailing instruction; everything else about
- * the request stays the same.
  *
  * Failures never undo a completed turn: a summary request that fails leaves
  * history untouched and the run continues. Losing a turn to a secondary request
@@ -182,10 +176,6 @@ interface SummaryRequest {
 /**
  * Send the system prompt, the dropped messages and one instruction, and return
  * the reply text.
- *
- * The system message is the agent's own, unchanged: the summariser answers under
- * the same instructions the conversation ran under. The trailing instruction is
- * the configured one, or the built-in default when none was configured.
  */
 async function requestSummary(client: LLMClient, input: SummaryRequest): Promise<string> {
   input.signal?.throwIfAborted();

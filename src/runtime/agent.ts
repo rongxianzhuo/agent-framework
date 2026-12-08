@@ -31,12 +31,8 @@ export type AgentCompleteOptions = AgentRunOptions;
 /** A text input or structured user content, including images. */
 export type AgentInput = string | readonly ContentBlock[];
 
-/** Overrides for `compact()`. */
 export interface AgentCompactOptions {
-  /**
-   * Aborts the compression. History is left as it was, since a replacement is
-   * only installed after the strategy returns.
-   */
+  /** Aborting leaves history unchanged. */
   signal?: AbortSignal;
 }
 
@@ -206,23 +202,11 @@ export class Agent {
   }
 
   /**
-   * Compress the conversation now, without running the model.
+   * Compress now, without a model request and without asking `shouldCompress`.
    *
-   * Unlike the automatic pass at the end of a turn, this does not ask the
-   * strategy whether to compress: calling it is the decision, so a conversation
-   * below the threshold is compressed too. When the strategy hands back the
-   * transcript unchanged, nothing is installed but the compression still counts
-   * as having run, which `true` reports.
-   *
-   * It resolves to `false` only when there was nothing to run: compression is
-   * disabled, a run is in flight, or the signal was already aborted.
-   *
-   * The strategy sees the usage of the agent's latest request, which may come
-   * from an earlier `run()`, and `undefined` when nothing has run yet.
-   *
-   * A replacement that would leave the transcript unusable is rejected and
-   * history is untouched. An aborted signal leaves history untouched as well.
-   * Nothing is written to `historyFile`: call `save()` for that.
+   * A strategy that returns the transcript unchanged still counts as success.
+   * Returns false when a run is in flight, compression is disabled, or the signal
+   * was already aborted. Call `save()` to persist the result.
    */
   async compact(options: AgentCompactOptions = {}): Promise<boolean> {
     if (this.#running) return false;
