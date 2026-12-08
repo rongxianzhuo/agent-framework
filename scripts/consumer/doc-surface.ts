@@ -61,6 +61,7 @@ const summarizingOptions: SummarizingCompressionOptions = {
   model: "gpt-4o-mini",
   threshold: 200_000,
   keepRecentMessages: 4,
+  summaryInstruction: "Summarise the open work and the constraints that still apply.",
   onCompress: ({ summary, droppedMessages, keptMessages }) => {
     const report: CompressionReport = { summary, droppedMessages, keptMessages };
     console.log(report.droppedMessages, report.keptMessages);
@@ -74,6 +75,13 @@ export const compressedAgent = new Agent({
   system: "Be brief.",
   contextCompression: bundled,
 });
+
+// Compressing without a model request.
+export async function compressNow(): Promise<boolean> {
+  const replaced = await compressedAgent.compact();
+  const aborted = await compressedAgent.compact({ signal: new AbortController().signal });
+  return replaced || aborted;
+}
 
 export function agentOptions(historyFile: string): AgentOptions {
   return {

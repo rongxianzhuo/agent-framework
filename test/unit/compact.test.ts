@@ -1,0 +1,261 @@
+import { describe, expect, it } from "vitest";
+import { Agent, createSummarizingCompression, type CompressionContext, type Message, type Usage } from "../../src/index.js";
+import { fauxClient } from "../../src/faux.js";
+
+const usage = (inputTokens: number, outputTokens = 10): Usage => ({
+  inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: inputTokens + outputTokens,
+});
+
+const prompt = "You are a coding agent.";
+
+function user(text: string): Message {
+  return { role: "user", content: [{ type: "text", text }] };
+}
+
+function assistant(text: string): Message {
+  return { role: "assistant", content: [{ type: "text", text }], toolCalls: [], stopReason: "stop" };
+}
+
+const summary = (): Message[] => [user("[Earlier conversation summary]\ncompressed")];
+
+describe("Agent.compact", () => {
+  it("compresses on request even below the threshold the strategy would use", async () => {
+    const client = fauxClient({ turns: [{ text: "one", usage: usage(10) }] });
+    let checks = 0;
+    let compressions = 0;
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: {
+        shouldCompress: () => { checks += 1; return false; },
+        compress: ({ messages }) => { compressions += 1; return [messages[0]!, ...summary()]; },
+      },
+    });
+
+    await agent.run("first");
+    expect(compressions).toBe(0);
+    const checksDuringRun = checks;
+
+    expect(await agent.compact()).toBe(true);
+    expect(compressions).toBe(1);
+    expect(checks).toBe(checksDuringRun);
+    expect(agent.messages).toHaveLength(2);
+  });
+
+  it("compresses with the bundled strategy below its threshold", async () => {
+    const summarizer = fauxClient({ turns: [{ text: "manual summary" }], onExhausted: "repeatLast" });
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "answer", usage: usage(5) }] }),
+      model: "test",
+      contextCompression: createSummarizingCompression({
+        client: summarizer, model: "cheap", threshold: 1_000_000, keepRecentMessages: 1,
+      }),
+    });
+
+    await agent.run("question");
+    expect(summarizer.requests).toHaveLength(0);
+
+    expect(await agent.compact()).toBe(true);
+    expect(summarizer.requests).toHaveLength(1);
+    const roles = agent.messages.map((message) => message.role);
+    expect(roles).toEqual(["system", "user", "assistant"]);
+    const summaryText = agent.messages[1]?.content[0];
+    expect(summaryText?.type === "text" ? summaryText.text : "").toContain("manual summary");
+  });
+
+  it("reports true when the strategy hands back the transcript it was given", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
+    let compressions = 0;
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: ({ messages }) => { compressions += 1; return messages; },
+      },
+    });
+
+    await agent.run("first");
+    const before = agent.messages;
+    expect(await agent.compact()).toBe(true);
+    expect(compressions).toBe(1);
+    expect(agent.messages).toEqual(before);
+  });
+
+  it("reports true when the bundled strategy has nothing left to drop", async () => {
+    const summarizer = fauxClient({ turns: [{ text: "summary" }], onExhausted: "repeatLast" });
+    const agent = new Agent({
+      system: prompt, client: fauxClient({ turns: [{ text: "a" }] }), model: "test",
+      contextCompression: createSummarizingCompression({
+        client: summarizer, model: "cheap", threshold: 10, keepRecentMessages: 4,
+      }),
+    });
+    agent.replaceMessages(prompt, [user("a"), assistant("b")]);
+
+    expect(await agent.compact()).toBe(true);
+    expect(summarizer.requests).toHaveLength(0);
+    expect(agent.messages).toHaveLength(3);
+  });
+
+  it("returns false when compression is disabled", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
+    const agent = new Agent({ system: prompt, client, model: "test" });
+    await agent.run("first");
+    expect(await agent.compact()).toBe(false);
+    expect(agent.messages.map((message) => message.role)).toEqual(["system", "user", "assistant"]);
+  });
+
+  it("compresses a restored conversation that never ran", async () => {
+    const seen: CompressionContext[] = [];
+    const agent = new Agent({
+      system: prompt, client: fauxClient({ turns: [{ text: "unused" }] }), model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: (context) => { seen.push(context); return summary(); },
+      },
+    });
+    agent.replaceMessages(prompt, [user("earlier"), assistant("reply")]);
+
+    expect(await agent.compact()).toBe(true);
+    expect(seen[0]?.usage).toBeUndefined();
+    expect(agent.messages).toHaveLength(1);
+  });
+
+  it("reports the usage of the latest request", async () => {
+    const client = fauxClient({ turns: [
+      { text: "one", usage: usage(120) },
+      { text: "two", usage: usage(340) },
+    ] });
+    const seen: CompressionContext[] = [];
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: (context) => { seen.push(context); return summary(); },
+      },
+    });
+
+    await agent.run("first");
+    await agent.run("second");
+    await agent.compact();
+
+    expect(seen[0]?.usage?.inputTokens).toBe(340);
+  });
+
+  it("never sees a turn index", async () => {
+    const seen: (CompressionContext & { turn?: unknown })[] = [];
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "one" }] }),
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: (context) => { seen.push(context); return summary(); },
+      },
+    });
+
+    await agent.run("first");
+    await agent.compact();
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0] && "turn" in seen[0]).toBe(false);
+  });
+
+  it("keeps history when the replacement would leave the transcript unusable", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: () => [{ role: "toolResult", toolCallId: "orphan", toolName: "read", content: [], isError: false }],
+      },
+    });
+
+    await agent.run("first");
+    const before = agent.messages;
+    await expect(agent.compact()).rejects.toThrow("tool result for an unknown call");
+    expect(agent.messages).toEqual(before);
+  });
+
+  it("keeps history when the signal is already aborted", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
+    let compressions = 0;
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: () => { compressions += 1; return summary(); },
+      },
+    });
+
+    await agent.run("first");
+    const before = agent.messages;
+    const controller = new AbortController();
+    controller.abort();
+    expect(await agent.compact({ signal: controller.signal })).toBe(false);
+    expect(compressions).toBe(0);
+    expect(agent.messages).toEqual(before);
+  });
+
+  it("discards a replacement produced after the signal aborted", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
+    const controller = new AbortController();
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: async () => { controller.abort(); return summary(); },
+      },
+    });
+
+    await agent.run("first");
+    const before = agent.messages;
+    expect(await agent.compact({ signal: controller.signal })).toBe(false);
+    expect(agent.messages).toEqual(before);
+  });
+
+  it("returns false instead of waiting while a run is in flight", async () => {
+    const client = fauxClient({ turns: [{ text: "one", delayMs: 30 }] });
+    const agent = new Agent({
+      system: prompt, client, model: "test",
+      contextCompression: { shouldCompress: () => false, compress: () => summary() },
+    });
+
+    const running = agent.run("first");
+    const before = agent.messages;
+    expect(await agent.compact()).toBe(false);
+    expect(agent.messages).toEqual(before);
+    await running;
+  });
+
+  it("does not write the history file", async () => {
+    const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const directory = await mkdtemp(join(tmpdir(), "agent-framework-compact-"));
+    try {
+      const file = join(directory, "history.json");
+      const agent = new Agent({
+        system: prompt,
+        client: fauxClient({ turns: [{ text: "one" }, { text: "two" }] }),
+        model: "test",
+        historyFile: file,
+        contextCompression: {
+          shouldCompress: () => false,
+          compress: ({ messages }) => [messages[0]!, ...summary()],
+        },
+      });
+
+      await agent.run("first");
+      await agent.save();
+      const savedBefore = await readFile(file, "utf8");
+
+      expect(await agent.compact()).toBe(true);
+      expect(await readFile(file, "utf8")).toBe(savedBefore);
+
+      await agent.save();
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual(summary());
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});

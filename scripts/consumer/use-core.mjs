@@ -141,6 +141,33 @@ if (!String(bundledMessages[1]?.content[0]?.text).includes("The user introduced 
 if (bundledMessages.length !== 4) failures.push(`Bundled strategy did not shorten the transcript, got ${bundledMessages.length} messages`);
 if (bundledAgent.lastRequest?.usage?.inputTokens !== 30) failures.push("Bundled strategy leaked its own usage into lastRequest");
 
+const compactClient = fauxClient({ turns: [{ text: "A note.", usage: { inputTokens: 40, outputTokens: 5, totalTokens: 45, cacheReadTokens: 0, cacheWriteTokens: 0 } }] });
+const compactSummarizer = fauxClient({ turns: [{ text: "The user asked for a note." }], onExhausted: "repeatLast" });
+const compactAgent = new Agent({
+  client: compactClient, model: "demo", system: "Be brief.",
+  contextCompression: createSummarizingCompression({
+    client: compactSummarizer, model: "cheap", threshold: 100_000, keepRecentMessages: 1,
+  }),
+});
+await compactAgent.run("Write a note.");
+if (compactSummarizer.requests.length !== 0) failures.push("compact() summarised during the run");
+const compacted = await compactAgent.compact();
+if (compacted !== true) failures.push("compact() did not compress below the threshold when called explicitly");
+if (compactSummarizer.requests.length !== 1) failures.push("compact() did not call the summariser");
+if (compactAgent.messages.length !== 3) failures.push(`compact() left ${compactAgent.messages.length} messages`);
+if (!String(compactAgent.messages[1]?.content[0]?.text).startsWith("[Earlier conversation summary]")) {
+  failures.push("compact() did not place the summary after the system prompt");
+}
+
+const unchangedAgent = new Agent({
+  client: fauxClient({ turns: [{ text: "A note." }] }), model: "demo", system: "Be brief.",
+  contextCompression: { shouldCompress: () => false, compress: ({ messages }) => messages },
+});
+unchangedAgent.replaceMessages("Be brief.", [
+  { role: "user", content: [{ type: "text", text: "first" }] },
+]);
+if (await unchangedAgent.compact() !== true) failures.push("compact() did not report a completed compression");
+
 export const problems = failures;
 if (failures.length > 0) {
   for (const failure of failures) console.error(`  FAIL ${failure}`);

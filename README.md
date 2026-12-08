@@ -350,6 +350,11 @@ const agent = new Agent({
 });
 ```
 
+By default a summary discards topics that have ended and keeps what the open ones
+need, plus any rule from the user that still applies to later work. Replace that
+wording with `summaryInstruction` when a project wants a summary shaped
+differently; the rest of the request is unchanged.
+
 At the end of each turn, when the response and any tool results are already in the
 transcript, the strategy checks the usage the provider just reported. Once it
 reaches the threshold, the oldest part of the conversation is replaced by one
@@ -360,6 +365,14 @@ continues. `onError` reports failures and `onCompress` reports successful
 replacements. The summary is an ordinary message that `agent.save()` writes with
 the rest of the transcript. Later compressions fold it into the next summary.
 Omit `contextCompression` or set it to `null` to disable compression.
+
+`agent.compact()` runs that compression right away, without calling the model, which
+suits the end of a session or a finished task. Calling it is the decision: the
+strategy's `shouldCompress` is not consulted, so a conversation below the threshold
+is compressed too, and the call reports `true` even when the strategy hands the
+transcript back unchanged. It resolves to `false` when compression is disabled, a
+`run()` is in flight, or the signal was already aborted. It writes nothing to
+`historyFile`; call `save()` after it.
 
 You can also supply your own strategy:
 

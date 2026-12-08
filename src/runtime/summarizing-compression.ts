@@ -31,6 +31,15 @@ export interface SummarizingCompressionOptions {
    */
   keepRecentMessages?: number;
   /**
+   * The instruction appended to the messages being summarised. Defaults to a
+   * built-in one that discards topics that have ended and keeps open work.
+   *
+   * It is the only text that steers the summariser, so replacing it changes what
+   * a summary contains, not the shape of the request or where the summary lands.
+   * Leading and trailing whitespace is removed; an empty string is rejected.
+   */
+  summaryInstruction?: string;
+  /**
    * Called after a compression replaced part of the transcript, for logging or
    * display. It is a notification: the return value is ignored, and a callback
    * that throws does not fail the run, because the work it reports on already
@@ -50,13 +59,12 @@ const SUMMARY_PREFIX = "[Earlier conversation summary]";
 
 const DEFAULT_KEEP_RECENT_MESSAGES = 4;
 
-/** The instruction appended to the messages being summarised. */
-const SUMMARY_INSTRUCTION = [
-  "Summarize the conversation above so the work can continue without it.",
-  "Preserve the user's goal and constraints, the decisions made and their reasons,",
-  "the files or resources touched and what changed, the current state of the task,",
-  "and what remains to be done.",
-  "If the conversation opens with an earlier summary, carry its facts forward.",
+/** The instruction appended to the messages being summarised when none is configured. */
+const DEFAULT_SUMMARY_INSTRUCTION = [
+  "Summarize the conversation above.",
+  "For every topic that has ended or may not be continued, discard all information about it.",
+  "For a topic that is still in progress, compress it and keep only what is needed to continue it.",
+  "Keep any rule the user set that still applies to later work, even if the topic it came from has ended.",
   "Reply with the summary only.",
 ].join(" ");
 
@@ -78,6 +86,8 @@ const SUMMARY_INSTRUCTION = [
  * The summary request carries the system prompt, then the dropped messages
  * exactly as they were, then one trailing instruction. The model reads the
  * conversation as it happened under the same instructions the agent ran under.
+ * `summaryInstruction` replaces that trailing instruction; everything else about
+ * the request stays the same.
  *
  * Failures never undo a completed turn: a summary request that fails leaves
  * history untouched and the run continues. Losing a turn to a secondary request
@@ -92,6 +102,7 @@ export function createSummarizingCompression(
   const threshold = requireThreshold(options.threshold);
   const keepRecent = requireKeepRecent(options.keepRecentMessages);
   const model = requireModel(options.model);
+  const instruction = requireInstruction(options.summaryInstruction);
   const onCompress = requireCallback<CompressionReport>(options.onCompress, "onCompress");
   const onError = requireCallback<Error>(options.onError, "onError");
 
@@ -115,6 +126,7 @@ export function createSummarizingCompression(
       try {
         summary = await requestSummary(client, {
           model,
+          instruction,
           system,
           conversation: dropped,
           signal: context.signal,
@@ -161,6 +173,7 @@ function chooseSplit(messages: readonly Message[], keepRecent: number): number |
 
 interface SummaryRequest {
   model: string;
+  instruction: string;
   system: Message | undefined;
   conversation: readonly Message[];
   signal: AbortSignal | undefined;
@@ -171,11 +184,12 @@ interface SummaryRequest {
  * the reply text.
  *
  * The system message is the agent's own, unchanged: the summariser answers under
- * the same instructions the conversation ran under.
+ * the same instructions the conversation ran under. The trailing instruction is
+ * the configured one, or the built-in default when none was configured.
  */
 async function requestSummary(client: LLMClient, input: SummaryRequest): Promise<string> {
   input.signal?.throwIfAborted();
-  const instruction: Message = { role: "user", content: [{ type: "text", text: SUMMARY_INSTRUCTION }] };
+  const instruction: Message = { role: "user", content: [{ type: "text", text: input.instruction }] };
   const request: LLMRequest = {
     model: input.model,
     messages: [
@@ -252,4 +266,16 @@ function requireModel(model: string | undefined): string {
     throw new TypeError("model must be a nonempty string.");
   }
   return model;
+}
+
+function requireInstruction(summaryInstruction: string | undefined): string {
+  if (summaryInstruction === undefined) return DEFAULT_SUMMARY_INSTRUCTION;
+  if (typeof summaryInstruction !== "string") {
+    throw new TypeError("summaryInstruction must be a string.");
+  }
+  const trimmed = summaryInstruction.trim();
+  if (trimmed.length === 0) {
+    throw new TypeError("summaryInstruction must not be empty.");
+  }
+  return trimmed;
 }

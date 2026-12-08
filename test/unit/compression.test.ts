@@ -62,9 +62,9 @@ describe("Agent context compression", () => {
       { text: "answer", usage: usage(50) },
     ] });
     const agent = new Agent({ system: "test prompt", client, model: "test", tools: [tool], contextCompression: {
-      shouldCompress: ({ usage: current, turn, messages }) => {
+      shouldCompress: ({ usage: current, messages }) => {
+        if (seen.length === 0) expect(messages.at(-1)).toMatchObject({ role: "toolResult" });
         seen.push(current?.inputTokens ?? -1);
-        if (turn === 1) expect(messages.at(-1)).toMatchObject({ role: "toolResult" });
         return (current?.inputTokens ?? 0) >= 200_000;
       },
       compress: ({ messages }) => [messages[0]!, ...summary()],

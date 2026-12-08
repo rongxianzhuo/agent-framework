@@ -420,7 +420,6 @@ methods can be synchronous or asynchronous. Each receives `CompressionContext`:
   This is exactly what the next request would send.
 - `usage`: what the provider reported for the response that ended this turn, or
   `undefined` when it reported none.
-- `turn`: the 1-based turn index within the run.
 - `signal`: the current run's cancellation signal, if supplied.
 
 Agent checks once at the end of every turn, after the response and its tool results
@@ -468,6 +467,7 @@ const compression = createSummarizingCompression({
   model: "gpt-4o-mini",        // the model that writes the summary
   threshold: 200_000,          // compress at or above this many tokens
   keepRecentMessages: 4,       // optional; trailing messages left verbatim
+  summaryInstruction: "Summarise the open work and the rules that still apply.", // optional
   onCompress: ({ summary, droppedMessages, keptMessages }) => {
     log.info(`summarised ${droppedMessages} messages into ${summary.length} characters`);
   },
@@ -497,12 +497,29 @@ The next compression folds it into the following summary.
 The cut is chosen so that the kept region never starts with a tool result whose
 call was dropped; the boundary moves back to the owning assistant message.
 
+`agent.compact()` triggers a compression without a model request, for callers that
+know the conversation is ending. It goes straight to the strategy's `compress` and
+does not consult `shouldCompress`, so a conversation below the threshold is
+compressed as well — calling it is the decision. It resolves to `true` once the
+strategy has returned, including when it handed back the transcript unchanged, and
+`false` only when compression is disabled, a `run()` is in flight, or the signal was
+already aborted. It leaves `historyFile` alone, and rejects a replacement that would
+break tool-call pairing, leaving history unchanged. Because no turn is in flight, the
+strategy's `usage` is the agent's latest request.
+
 The summary request is a plain conversation, not a rewritten one. It carries the
 agent's own system message, then the dropped messages exactly as they are, then a
 single `user` instruction asking for a summary. No tools are offered and nothing is
 carried over from a previous compression: each one is an independent request.
 Images and reasoning blocks travel unchanged, so the summariser sees what the
 conversation actually contained.
+
+The instruction is the only text that shapes a summary. The default discards topics
+that have ended or may not be continued, keeps what the open ones need, and carries
+forward any rule from the user that still applies to later work. Set
+`summaryInstruction` to replace that wording with your own; it is trimmed and must
+not be empty, and it changes neither the shape of the request nor where the summary
+lands in the transcript.
 
 A failed summary request leaves history untouched and the run continues. Losing a
 completed turn to a secondary request would be the worse outcome, so the strategy
@@ -511,8 +528,8 @@ failures — it fires for a failed request, an error stop reason and an empty re
 `onCompress` fires after a replacement is built, with the summary and the message
 counts it replaced. Both are notifications: the return values are ignored, and a
 callback that throws does not fail the run, because what it reports on has already
-happened. A threshold, `keepRecentMessages` and the two callbacks are validated
-when the strategy is created.
+happened. A threshold, `keepRecentMessages`, `summaryInstruction` and the two
+callbacks are validated when the strategy is created.
 
 ## Six entry points
 

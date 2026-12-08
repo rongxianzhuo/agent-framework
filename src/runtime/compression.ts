@@ -22,8 +22,6 @@ export interface CompressionContext {
   messages: readonly Message[];
   /** Usage the provider reported for the response that ended this turn. */
   usage: Usage | undefined;
-  /** 1-based turn index within the run. */
-  turn: number;
   signal: AbortSignal | undefined;
 }
 

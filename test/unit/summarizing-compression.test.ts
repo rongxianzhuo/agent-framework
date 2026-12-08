@@ -145,6 +145,59 @@ describe("createSummarizingCompression", () => {
     expect(client.requests[0]?.model).toBe("cheap");
   });
 
+  it("sends the default instruction when none is configured", async () => {
+    const client = summaryClient();
+    const strategy = createSummarizingCompression({ client, model: "summary-model", threshold: 10, keepRecentMessages: 1 });
+    await strategy.compress(context([system, user("a"), assistant("b"), user("c")], usage(5_000)));
+    const instruction = client.requests[0]?.messages.at(-1);
+    const text = instruction?.content[0]?.type === "text" ? instruction.content[0].text : "";
+    expect(text).toContain("Summarize the conversation above");
+    expect(text).toContain("has ended");
+  });
+
+  it("sends a configured instruction instead of the default", async () => {
+    const client = summaryClient();
+    const custom = "Summarise in three bullets, newest first.";
+    const strategy = createSummarizingCompression({
+      client, model: "summary-model", threshold: 10, keepRecentMessages: 1, summaryInstruction: custom,
+    });
+    const messages = [system, user("a"), assistant("b"), user("c")];
+    const compressed = await strategy.compress(context(messages, usage(5_000)));
+
+    const sent = client.requests[0]?.messages ?? [];
+    const instruction = sent.at(-1);
+    expect(instruction?.role).toBe("user");
+    expect(instruction?.content[0]).toEqual({ type: "text", text: custom });
+    expect(JSON.stringify(sent)).not.toContain("Summarize the conversation above");
+    expect(compressed).toHaveLength(3);
+  });
+
+  it("trims a configured instruction and keeps the rest of the request unchanged", async () => {
+    const client = summaryClient();
+    const strategy = createSummarizingCompression({
+      client, model: "summary-model", threshold: 10, keepRecentMessages: 1, summaryInstruction: "  Custom rule.  ",
+    });
+    const dropped = [user("a"), assistant("b")];
+    const messages = [system, ...dropped, user("c")];
+    await strategy.compress(context(messages, usage(5_000)));
+
+    const sent = client.requests[0]?.messages ?? [];
+    expect(sent[0]).toEqual(system);
+    expect(sent.slice(1, 1 + dropped.length)).toEqual(dropped);
+    expect(sent.at(-1)?.content[0]).toEqual({ type: "text", text: "Custom rule." });
+    expect(client.requests[0]?.tools).toEqual([]);
+  });
+
+  it("rejects an empty configured instruction at creation time", () => {
+    const client = summaryClient();
+    expect(() => createSummarizingCompression({
+      client, model: "summary-model", threshold: 10, summaryInstruction: "   ",
+    })).toThrow("summaryInstruction must not be empty");
+    expect(() => createSummarizingCompression({
+      client, model: "summary-model", threshold: 10, summaryInstruction: "",
+    })).toThrow("summaryInstruction must not be empty");
+  });
+
   it("leaves history untouched when the summary request fails", async () => {
     const client = fauxClient({ turns: [{ error: { kind: "network", message: "offline" } }], onExhausted: "repeatLast" });
     const messages = [system, user("a"), assistant("b"), user("c")];

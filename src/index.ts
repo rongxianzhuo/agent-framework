@@ -78,6 +78,7 @@ export {
 export { run, type RunOptions, type RunResult } from "./runtime/run.js";
 export {
   Agent,
+  type AgentCompactOptions,
   type AgentCompleteOptions,
   type AgentInput,
   type AgentOptions,
