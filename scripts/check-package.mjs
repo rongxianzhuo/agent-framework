@@ -143,7 +143,7 @@ step("installing into a fresh project", () => {
 const fixtures = join(root, "scripts/consumer");
 cpSync(fixtures, consumer, { recursive: true });
 
-for (const script of ["use-core.mjs", "use-history.mjs", "use-openai.mjs", "use-tools.mjs", "use-workflow.mjs", "third-party-adapter.mjs"]) {
+for (const script of ["use-core.mjs", "use-history.mjs", "use-openai.mjs", "use-tools.mjs", "use-workflow.mjs", "use-followup.mjs", "third-party-adapter.mjs"]) {
   step(`running ${script}`, () => {
     const output = shell(process.execPath, [join(consumer, script)], { cwd: consumer });
     // The fixtures print their own progress lines; surface them.

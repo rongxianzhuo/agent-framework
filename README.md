@@ -48,7 +48,7 @@ to import a package, and only the adapters there do.
 
 ## Entry points
 
-Six, so importing the core does not pull an adapter or built-in file tool into
+Seven, so importing the core does not pull an adapter or built-in file tool into
 your process:
 
 | Import | What you get |
@@ -59,6 +59,7 @@ your process:
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
 | `agent-framework/tools` | Optional text/image reader, text writer and editor factories. |
 | `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result. |
+| `agent-framework/followup` | `suggestFollowups`, which predicts the user's next message for an input box. |
 
 Requires Node 22 or later. TypeScript consumers need `@types/node`; the
 declarations use `AbortSignal`, `ReadableStream` and `fetch`, which is why the
@@ -396,6 +397,53 @@ from. Omit the strategy or set it to `null` to disable it.
 `agent.lastRequest` exposes the latest individual request's model, provider and
 optional usage across runs. See the guide for failure and hook semantics.
 
+## Follow-up suggestions
+
+To predict what the user would type next, import the followup entry point:
+
+```ts
+import { suggestFollowups } from "agent-framework/followup";
+
+const result = await suggestFollowups({
+  client: cheapClient,
+  model: "gpt-4o-mini",
+  messages: agent.messages,
+  signal,
+});
+if (result.error !== undefined) console.warn(result.error.message);
+showGhostText(result.suggestion); // "" when there is nothing to suggest
+```
+
+Or ask an `Agent` after a turn:
+
+```ts
+const agent = new Agent({
+  client,
+  model: "gpt-4o",
+  system: "You are a coding agent.",
+});
+
+await agent.run("What is in src/index.ts?");
+const { suggestion } = await agent.suggestFollowup({ signal });
+```
+
+Both return `{ suggestion, usage?, error? }`. The suggestion is a single line,
+stripped of control sequences, list markers, wrapping quotes and a `suggestion:`
+prefix, and capped at 120 characters. An empty string means there is nothing
+worth showing. Model failures come back in `error` instead of throwing.
+
+The stateless call sends the transcript as given, plus a trailing instruction,
+and no tools. `agent.suggestFollowup()` uses the agent's own client, model, tools
+and default `providerOptions` with the current transcript, so the provider's
+prompt cache can hit; last-run sampling settings are not copied. Pass
+`instruction` to `suggestFollowup()` to replace the default wording. It never
+changes the agent's messages, `lastRequest` or history file, and sends nothing
+while a run is in flight, before a completed run, after a failed or cancelled
+one, or after `reset()` or `replaceMessages()`.
+
+Debouncing, cancelling stale requests, drawing the suggestion and choosing the
+key that accepts it stay in your UI. The guide shows a wiring example.
+
 ## Hooks: the caller's four decisions
 
 The core has no opinions about how much context fits, which tools are allowed, or
@@ -498,14 +546,14 @@ including one you write yourself — and returns pass/fail data.
 ## Source layout
 
 - `src/core/` — messages, model client contracts, schema types, errors and usage.
-- `src/runtime/` — Agent, the run loop, events, hooks and transcript validation.
+- `src/runtime/` — Agent, the run loop, events, hooks, transcript validation and follow-up suggestions.
 - `src/tools/` — tool definitions, registry, execution, results and schema validation.
 - `src/builtins/` — optional filesystem tool implementations and shared path checks.
 - `src/providers/` — concrete adapters and dependency-free shared stream assembly.
 - `src/workflow/` — the `Node` primitive used to build agent workflows.
 - `src/testing/` — the adapter conformance suite.
 
-Root entry files (`index.ts`, `openai.ts`, `faux.ts`, `conformance.ts`, `tools.ts`, `workflow.ts`) define the
+Root entry files (`index.ts`, `openai.ts`, `faux.ts`, `conformance.ts`, `tools.ts`, `workflow.ts`, `followup.ts`) define the
 public exports. Internal modules import their dependencies directly. Core modules
 depend only on core; tools depend on core; runtime depends on core and tools;
 workflow depends on core, tools and runtime.
@@ -516,7 +564,7 @@ core entry point from loading adapters, SDKs or built-in file tools.
 ## Status
 
 Implemented: message model, JSON Schema subset validation, tools, Agent, the loop, the
-provider contract, hooks, JSON history persistence, context compression strategies, built-in file readers, writer and editor,
+provider contract, hooks, JSON history persistence, context compression strategies, follow-up suggestions, built-in file readers, writer and editor,
 a scripted provider, a conformance suite, and the OpenAI adapter.
 
 Not implemented, on purpose: any UI, database session storage, permissions *policy* (the

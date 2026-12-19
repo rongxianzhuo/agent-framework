@@ -35,6 +35,12 @@ import { openaiClient } from "agent-framework/openai";
 import { fauxClient } from "agent-framework/faux";
 import { runConformance, formatResults, allPassed } from "agent-framework/conformance";
 import {
+  suggestFollowups,
+  type FollowupOptions,
+  type FollowupResult,
+  type SuggestFollowupsOptions,
+} from "agent-framework/followup";
+import {
   createEditFileTool,
   createListDirectoryTool,
   createReadFileTool,
@@ -360,4 +366,33 @@ export async function withoutAModel(): Promise<void> {
     messages: [{ role: "user", content: [{ type: "text", text: "go" }] }],
   });
   console.log(client.requests.length, result.stopReason);
+}
+
+// --- Followup suggestions ---------------------------------------------------
+
+export async function useFollowup(): Promise<void> {
+  const client = fauxClient({ turns: [{ text: "next" }] });
+  const followup: FollowupOptions = {
+    client,
+    model: "gpt-4o-mini",
+    instruction: "Predict the next message.",
+  };
+  const options: SuggestFollowupsOptions = {
+    ...followup,
+    messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    signal: new AbortController().signal,
+  };
+  const result: FollowupResult = await suggestFollowups(options);
+  console.log(result.suggestion, result.usage);
+
+  const agent = new Agent({
+    client,
+    model: "gpt-4o-mini",
+    system: "Be brief.",
+  });
+  const suggestion: FollowupResult = await agent.suggestFollowup({
+    instruction: "Predict the next message.",
+    signal: new AbortController().signal,
+  });
+  console.log(suggestion.suggestion);
 }

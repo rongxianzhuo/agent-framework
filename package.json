@@ -30,6 +30,10 @@
       "types": "./dist/workflow.d.ts",
       "import": "./dist/workflow.js"
     },
+    "./followup": {
+      "types": "./dist/followup.d.ts",
+      "import": "./dist/followup.js"
+    },
     "./tools": {
       "types": "./dist/tools.d.ts",
       "import": "./dist/tools.js"

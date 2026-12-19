@@ -531,7 +531,115 @@ callback that throws does not fail the run, because what it reports on has alrea
 happened. A threshold, `keepRecentMessages`, `summaryInstruction` and the two
 callbacks are validated when the strategy is created.
 
-## Six entry points
+## Follow-up suggestions
+
+`suggestFollowups()` and `Agent.suggestFollowup()` predict the user's next
+message so an input box can show it as ghost text. Both return one suggestion,
+an empty string standing for "nothing to show".
+
+The stateless form lives in its own entry point:
+
+```ts
+import { suggestFollowups } from "agent-framework/followup";
+
+const result = await suggestFollowups({
+  client: cheapClient,
+  model: "gpt-4o-mini",
+  messages: agent.messages,
+  instruction: undefined, // optional, replaces the default wording
+  signal,
+});
+```
+
+`messages` is any transcript, system message included. The request carries the
+transcript unchanged, no tools, and ends with a user message containing the
+instruction. The default instruction asks for a single line of predicted user
+text, in the user's language, with no quotes or markdown, tells the model not to
+call any tools, and tells it to write `NONE` when no next message is clearly
+predictable. Pass `instruction` to replace it; a whitespace-only string is
+rejected. `client` and `model` are required, so the
+cost of a prediction request is always explicit.
+
+A transcript that is empty or contains only a system message produces an empty
+suggestion without a request.
+
+Model output is cleaned before it is returned:
+
+- ANSI escape sequences and control characters are removed.
+- Only the first nonempty line is kept, and runs of whitespace collapse to one
+  space.
+- A leading list marker (`-`, `*`, `1.`) or `suggestion:` prefix is dropped, as
+  are matching quotes, backticks or curly quotes around the whole line.
+- `NONE` in any case becomes an empty string, as does a suggestion identical to
+  the last user message.
+- The result is capped at 120 characters.
+
+Errors are data, like everywhere else in the loop: a failed prediction request
+returns `{ suggestion: "", error }` with the normalised error, and cancellation
+returns `{ suggestion: "" }` with no error. Only misuse throws — a missing
+`client` or `model`, an empty `instruction`, or a non-array `messages`.
+
+On an `Agent`, call `suggestFollowup()` after a turn; it accepts the same
+`instruction` and `signal` options:
+
+```ts
+const agent = new Agent({
+  client,
+  model: "gpt-4o",
+  system: "You are a coding agent.",
+});
+
+await agent.run("Where are the tests?");
+const { suggestion } = await agent.suggestFollowup({ instruction, signal });
+```
+
+`suggestFollowup()` reads the conversation without changing it: `messages`,
+`lastRequest` and `historyFile` are untouched, no event or hook runs, and the
+call does not go through `run()`. It returns `{ suggestion: "" }` without sending
+a request while a run is in flight, before any run has completed, when the last
+run ended with anything other than `completed` (an error, a cancellation or a
+turn limit), after `reset()` or `replaceMessages()`, or when the signal was
+already aborted.
+
+The request uses the agent's own client, model, tools and default
+`providerOptions`, the current transcript, and the instruction appended.
+Sampling settings from the last run are not copied: they are not part of the
+prompt-cache prefix, and a small `maxOutputTokens` would otherwise truncate the
+suggestion. When the transcript has not been rewritten since the last request
+(for example by compression), the prefix matches what the last run sent, so the
+provider's prompt cache can serve it.
+
+Debouncing keystrokes, abandoning a request that is no longer wanted, rendering
+the ghost text and deciding which key accepts it are UI decisions and stay with
+your application. A typical wiring keeps one abort controller per composer and
+only predicts when the input is empty:
+
+```ts
+let timer: ReturnType<typeof setTimeout> | undefined;
+let inFlight: AbortController | undefined;
+
+function onComposerChange(text: string): void {
+  clearTimeout(timer);
+  inFlight?.abort();
+  if (text !== "") return;
+  timer = setTimeout(async () => {
+    const controller = new AbortController();
+    inFlight = controller;
+    const { suggestion, usage, error } = await agent.suggestFollowup({ signal: controller.signal });
+    if (controller.signal.aborted) return;
+    if (error !== undefined) console.warn(error.message);
+    if (usage !== undefined) chargePredictionBudget(usage);
+    showGhostText(suggestion);
+  }, 400);
+}
+```
+
+Accepting a suggestion fills the composer and sends it through `agent.run()` like
+any other input; the framework never inserts the predicted text into the
+transcript itself. `usage` covers the prediction request alone, so you can count
+it against a rate limit or cost budget.
+
+## Seven entry points
 
 | Import | Contents |
 | --- | --- |
@@ -541,6 +649,7 @@ callbacks are validated when the strategy is created.
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
 | `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result |
+| `agent-framework/followup` | `suggestFollowups` and its types, for input-box predictions |
 
 The split exists so that importing the loop does not load an HTTP adapter. Import
 the subpath you actually use.
@@ -1414,8 +1523,8 @@ Other knobs: `delayMs` and `chunkDelayMs` per turn (to test timeouts and aborts)
 ## Deliberately not included
 
 Any UI. Database session storage. A permission policy (the hook is the mechanism, the
-decision is yours). Retries above the adapter. Context compaction heuristics. MCP.
-Sub-agents. Orchestration. Every one of these has a place in a real agent, and none
+decision is yours). Retries above the adapter. Context compaction heuristics. Follow-up
+suggestion triggering, debouncing or key handling. MCP. Sub-agents. Orchestration. Every one of these has a place in a real agent, and none
 of them belongs in a library that several different agents import — they would
 each need to be configurable, and each configuration would leak into every
 consumer.

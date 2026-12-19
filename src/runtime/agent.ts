@@ -5,6 +5,13 @@ import { describeTranscriptProblems, findTranscriptProblems } from "./transcript
 import type { CompressionContext, ContextCompressionStrategy, LastRequestInfo } from "./compression.js";
 import type { TurnEndHook, RunHooks } from "./hooks.js";
 import { loadHistory, saveHistory } from "./history.js";
+import {
+  followupInstructionMessage,
+  resolveInstruction,
+  runFollowupRequest,
+  type FollowupResult,
+} from "./followup-suggestions.js";
+import { toToolSpec } from "../tools/definition.js";
 import { resolve } from "node:path";
 
 /** Defaults for one conversation, with optional JSON history persistence. */
@@ -50,6 +57,7 @@ export class Agent {
   readonly #historyFile: string | undefined;
   #messages: Message[];
   #lastRequest: LastRequestInfo | undefined;
+  #lastRunCompleted = false;
   #running = false;
   #pendingSave: Promise<void> = Promise.resolve();
 
@@ -123,6 +131,7 @@ export class Agent {
     this.#system = prompt;
     this.#messages = next;
     this.#lastRequest = undefined;
+    this.#lastRunCompleted = false;
   }
 
   /**
@@ -135,6 +144,7 @@ export class Agent {
     this.#assertIdle();
     this.#messages = [{ role: "system", content: [{ type: "text", text: this.#system }] }];
     this.#lastRequest = undefined;
+    this.#lastRunCompleted = false;
   }
 
   /** Save the current non-system transcript to the configured history file. */
@@ -169,6 +179,7 @@ export class Agent {
       if (this.#compression != null) settings.hooks = this.#compressionHooks(settings.hooks, this.#compression);
       const result = await run(settings);
       this.#messages = copyMessages(result.messages);
+      this.#lastRunCompleted = result.stopReason === "completed";
       return result;
     } finally {
       this.#running = false;
@@ -231,6 +242,38 @@ export class Agent {
     } finally {
       this.#running = false;
     }
+  }
+
+  /**
+   * Predict the user's next message from the current conversation.
+   *
+   * Returns an empty suggestion without sending a request while a run is in
+   * flight, before any completed turn, after a failed or cancelled run, or when
+   * cancelled. `instruction` replaces the default prediction instruction;
+   * whitespace-only or non-string input throws. Nothing on the agent —
+   * messages, lastRequest, historyFile — changes.
+   *
+   * The request uses the agent's own client, model, tools and default
+   * providerOptions with the current transcript, so the provider's prompt cache
+   * can hit when the transcript has not been rewritten since the last request.
+   * Last-run sampling settings are not copied.
+   */
+  async suggestFollowup(options: { instruction?: string; signal?: AbortSignal } = {}): Promise<FollowupResult> {
+    const instruction = resolveInstruction(options.instruction);
+    const signal = options.signal;
+    if (this.#running || !this.#lastRunCompleted) return { suggestion: "" };
+    if (signal?.aborted) return { suggestion: "" };
+
+    const messages = this.messages;
+    const request: LLMRequest = {
+      model: this.#defaults.model,
+      messages: [...messages, followupInstructionMessage(instruction)],
+      tools: toToolSpec(this.#defaults.tools ?? []),
+    };
+    if (this.#defaults.providerOptions !== undefined) {
+      request.providerOptions = this.#defaults.providerOptions;
+    }
+    return runFollowupRequest(this.#client, request, messages, signal);
   }
 
   #compressionHooks(hooks: RunHooks | undefined, strategy: ContextCompressionStrategy): RunHooks {

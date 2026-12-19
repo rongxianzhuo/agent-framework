@@ -100,7 +100,7 @@ for (const file of srcFiles) {
 // 4. Explicit exports only, in every entry point. Comments are stripped first so
 // that prose about the rule (this file's own README text, for instance) does not
 // trip the check.
-const ENTRY_POINTS = ["index", "openai", "faux", "conformance", "tools", "workflow"];
+const ENTRY_POINTS = ["index", "openai", "faux", "conformance", "tools", "workflow", "followup"];
 
 for (const name of ENTRY_POINTS) {
   const path = join(root, "src", `${name}.ts`);
