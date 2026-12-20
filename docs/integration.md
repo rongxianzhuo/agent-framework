@@ -533,8 +533,8 @@ callbacks are validated when the strategy is created.
 
 ## Follow-up suggestions
 
-`suggestFollowups()` and `Agent.suggestFollowup()` predict the user's next
-message so an input box can show it as ghost text. Both return one suggestion,
+`suggestFollowups()` and `Agent.suggestFollowup()` suggest the user's next
+action so an input box can show it as ghost text. Both return one suggestion,
 an empty string standing for "nothing to show".
 
 The stateless form lives in its own entry point:
@@ -553,12 +553,12 @@ const result = await suggestFollowups({
 
 `messages` is any transcript, system message included. The request carries the
 transcript unchanged, no tools, and ends with a user message containing the
-instruction. The default instruction asks for a single line of predicted user
-text, in the user's language, with no quotes or markdown, tells the model not to
-call any tools, and tells it to write `NONE` when no next message is clearly
-predictable. Pass `instruction` to replace it; a whitespace-only string is
-rejected. `client` and `model` are required, so the
-cost of a prediction request is always explicit.
+instruction. The default instruction asks for a single line suggesting the
+user's next action, in the user's language, with no quotes or markdown, tells
+the model not to call any tools, and tells it to write `NONE` when no next
+action is clearly useful. Pass `instruction` to replace it; a whitespace-only
+string is rejected. `client` and `model` are required, so the cost of a
+suggestion request is always explicit.
 
 A transcript that is empty or contains only a system message produces an empty
 suggestion without a request.
@@ -574,7 +574,7 @@ Model output is cleaned before it is returned:
   the last user message.
 - The result is capped at 120 characters.
 
-Errors are data, like everywhere else in the loop: a failed prediction request
+Errors are data, like everywhere else in the loop: a failed suggestion request
 returns `{ suggestion: "", error }` with the normalised error, and cancellation
 returns `{ suggestion: "" }` with no error. Only misuse throws — a missing
 `client` or `model`, an empty `instruction`, or a non-array `messages`.
@@ -612,7 +612,7 @@ provider's prompt cache can serve it.
 Debouncing keystrokes, abandoning a request that is no longer wanted, rendering
 the ghost text and deciding which key accepts it are UI decisions and stay with
 your application. A typical wiring keeps one abort controller per composer and
-only predicts when the input is empty:
+only asks for a suggestion when the input is empty:
 
 ```ts
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -628,15 +628,15 @@ function onComposerChange(text: string): void {
     const { suggestion, usage, error } = await agent.suggestFollowup({ signal: controller.signal });
     if (controller.signal.aborted) return;
     if (error !== undefined) console.warn(error.message);
-    if (usage !== undefined) chargePredictionBudget(usage);
+    if (usage !== undefined) chargeSuggestionBudget(usage);
     showGhostText(suggestion);
   }, 400);
 }
 ```
 
 Accepting a suggestion fills the composer and sends it through `agent.run()` like
-any other input; the framework never inserts the predicted text into the
-transcript itself. `usage` covers the prediction request alone, so you can count
+any other input; the framework never inserts the suggested text into the
+transcript itself. `usage` covers the suggestion request alone, so you can count
 it against a rate limit or cost budget.
 
 ## Seven entry points
@@ -649,7 +649,7 @@ it against a rate limit or cost budget.
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
 | `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result |
-| `agent-framework/followup` | `suggestFollowups` and its types, for input-box predictions |
+| `agent-framework/followup` | `suggestFollowups` and its types, for input-box suggestions |
 
 The split exists so that importing the loop does not load an HTTP adapter. Import
 the subpath you actually use.

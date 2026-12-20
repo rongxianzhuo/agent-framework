@@ -58,7 +58,7 @@ describe("suggestFollowups", () => {
     expect(request.tools).toEqual([]);
     expect(request.messages.slice(0, -1)).toEqual(messages);
     expect(request.messages[3]?.role).toBe("user");
-    expect(textOf(lastMessage(request))).toContain("Predict the next message the user would type");
+    expect(textOf(lastMessage(request))).toContain("Suggest the user's next action");
     expect(textOf(lastMessage(request))).toContain("Do not call any tools");
     expect(result.usage?.outputTokens).toBeGreaterThan(0);
   });
@@ -126,7 +126,7 @@ describe("suggestFollowups", () => {
     await expect(suggestFollowups({ client, model: "m", instruction: "  ", messages })).rejects.toThrow(/instruction/);
   });
 
-  it("returns an empty suggestion when there is nothing to predict from", async () => {
+  it("returns an empty suggestion when there is nothing to suggest from", async () => {
     const client = fauxClient({ turns: [{ text: "next" }] });
     const result = await suggestFollowups({ client, model: "cheap", messages: [system(prompt)] });
     expect(result).toEqual({ suggestion: "" });
@@ -203,7 +203,7 @@ describe("Agent.suggestFollowup", () => {
     const suggestionRequest = client.requests[beforeRequests]!;
     const sent = suggestionRequest.messages;
     expect(sent.slice(0, -1)).toEqual(agent.messages);
-    expect(textOf(lastMessage(suggestionRequest))).toContain("Predict the next message");
+    expect(textOf(lastMessage(suggestionRequest))).toContain("Suggest the user's next action");
     expect(suggestionRequest.tools.map((tool) => tool.name)).toEqual(["read_file"]);
     expect(suggestionRequest.model).toBe("test");
     expect(suggestionRequest.providerOptions).toEqual({ seed: 7 });

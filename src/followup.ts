@@ -1,7 +1,7 @@
 /**
- * `agent-framework/followup` — next-message prediction for a caller's composer.
+ * `agent-framework/followup` — next-action suggestions for a caller's composer.
  *
- * A prediction is one model call outside the loop, so it lives at its own entry
+ * A suggestion is one model call outside the loop, so it lives at its own entry
  * point: importing the core does not load it, and it has no dependency beyond
  * the core.
  */

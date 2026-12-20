@@ -375,7 +375,7 @@ export async function useFollowup(): Promise<void> {
   const followup: FollowupOptions = {
     client,
     model: "gpt-4o-mini",
-    instruction: "Predict the next message.",
+    instruction: "Suggest the next action.",
   };
   const options: SuggestFollowupsOptions = {
     ...followup,
@@ -391,7 +391,7 @@ export async function useFollowup(): Promise<void> {
     system: "Be brief.",
   });
   const suggestion: FollowupResult = await agent.suggestFollowup({
-    instruction: "Predict the next message.",
+    instruction: "Suggest the next action.",
     signal: new AbortController().signal,
   });
   console.log(suggestion.suggestion);

@@ -245,11 +245,11 @@ export class Agent {
   }
 
   /**
-   * Predict the user's next message from the current conversation.
+   * Suggest the user's next action from the current conversation.
    *
    * Returns an empty suggestion without sending a request while a run is in
    * flight, before any completed turn, after a failed or cancelled run, or when
-   * cancelled. `instruction` replaces the default prediction instruction;
+   * cancelled. `instruction` replaces the default suggestion instruction;
    * whitespace-only or non-string input throws. Nothing on the agent —
    * messages, lastRequest, historyFile — changes.
    *

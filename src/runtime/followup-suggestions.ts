@@ -4,7 +4,7 @@ import type { ContentBlock, Message, TextBlock, UserMessage } from "../core/mess
 import type { Usage } from "../core/usage.js";
 
 /**
- * Next-message prediction for the caller's input box.
+ * Next-action suggestions for the caller's input box.
  *
  * The framework owns the parts an embedding agent should not have to get right
  * twice: the instruction that makes a model answer with a single message
@@ -16,11 +16,11 @@ import type { Usage } from "../core/usage.js";
 
 /** Configuration shared by `suggestFollowups()` and `Agent.suggestFollowup()`. */
 export interface FollowupOptions {
-  /** Client for the prediction request. Required: a cheap model is the usual choice. */
+  /** Client for the suggestion request. Required: a cheap model is the usual choice. */
   client: LLMClient;
-  /** Model for the prediction request. Required, so its cost is never inherited silently. */
+  /** Model for the suggestion request. Required, so its cost is never inherited silently. */
   model: string;
-  /** Replaces the default prediction instruction; trimmed, must not be empty. */
+  /** Replaces the default suggestion instruction; trimmed, must not be empty. */
   instruction?: string;
 }
 
@@ -30,11 +30,11 @@ export interface SuggestFollowupsOptions extends FollowupOptions {
 }
 
 export interface FollowupResult {
-  /** The predicted message, or an empty string when there is none to show. */
+  /** The suggested next action, or an empty string when there is none to show. */
   suggestion: string;
-  /** Usage of the prediction request alone; absent when no request completed. */
+  /** Usage of the suggestion request alone; absent when no request completed. */
   usage?: Usage;
-  /** Set when the prediction request failed; the suggestion is then empty. */
+  /** Set when the suggestion request failed; the suggestion is then empty. */
   error?: NormalizedError;
 }
 
@@ -43,12 +43,12 @@ const MAX_SUGGESTION_CHARS = 120;
 const NO_SUGGESTION = "NONE";
 
 const DEFAULT_INSTRUCTION = [
-  "Predict the next message the user would type in this conversation.",
-  "Write only that message, in the user's language, on a single line.",
+  "Suggest the user's next action in this conversation.",
+  "Write only that suggestion, in the user's language, on a single line.",
   "No quotes, no markdown, no explanation.",
-  "Do not call any tools; reply directly with the predicted message.",
+  "Do not call any tools; reply directly with the suggestion.",
   "Do not reply to the assistant or comment on the conversation.",
-  `If no next message is clearly predictable, write ${NO_SUGGESTION}.`,
+  `If no next action is clearly useful, write ${NO_SUGGESTION}.`,
 ].join(" ");
 
 /** Validate and normalise the options shared by both entry paths. */
@@ -80,13 +80,13 @@ export function resolveInstruction(instruction: string | undefined): string {
   return trimmed;
 }
 
-/** The trailing user message that carries the prediction instruction. */
+/** The trailing user message that carries the suggestion instruction. */
 export function followupInstructionMessage(instruction: string): UserMessage {
   return { role: "user", content: [{ type: "text", text: instruction }] };
 }
 
 /**
- * Run one prediction request and return a cleaned suggestion.
+ * Run one suggestion request and return a cleaned suggestion.
  *
  * Never throws for model or network failures: a missing suggestion is the same
  * outcome as a failed one for a caller drawing ghost text, so the failure is
@@ -143,7 +143,7 @@ export async function runFollowupRequest(
 }
 
 /**
- * Stateless prediction from a transcript the caller supplies.
+ * Stateless suggestion from a transcript the caller supplies.
  *
  * The request carries the conversation as given and the instruction, nothing
  * else. For the same conversation, `Agent.suggestFollowup()` can instead reuse

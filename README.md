@@ -59,7 +59,7 @@ your process:
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
 | `agent-framework/tools` | Optional text/image reader, text writer and editor factories. |
 | `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result. |
-| `agent-framework/followup` | `suggestFollowups`, which predicts the user's next message for an input box. |
+| `agent-framework/followup` | `suggestFollowups`, which suggests the user's next action for an input box. |
 
 Requires Node 22 or later. TypeScript consumers need `@types/node`; the
 declarations use `AbortSignal`, `ReadableStream` and `fetch`, which is why the
@@ -399,7 +399,7 @@ optional usage across runs. See the guide for failure and hook semantics.
 
 ## Follow-up suggestions
 
-To predict what the user would type next, import the followup entry point:
+To suggest the user's next action, import the followup entry point:
 
 ```ts
 import { suggestFollowups } from "agent-framework/followup";
