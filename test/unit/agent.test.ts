@@ -120,6 +120,29 @@ describe("Agent", () => {
     expect(agent.messages).toEqual([{ role: "system", content: [{ type: "text", text: "kept" }] }]);
   });
 
+  it("changes the system prompt without clearing the conversation", async () => {
+    const client = fauxClient({ turns: () => ({ text: "answer" }) });
+    const agent = new Agent({ client, model: "test", system: "first" });
+    await agent.run("hi");
+
+    agent.setSystemPrompt("second");
+    expect(agent.system).toBe("second");
+    expect(agent.messages.map(m => m.role)).toEqual(["system", "user", "assistant"]);
+    expect(agent.messages[0]?.content).toEqual([{ type: "text", text: "second" }]);
+    await agent.run("again");
+    expect(client.requests[1]?.messages[0]?.content).toEqual([{ type: "text", text: "second" }]);
+
+    // An empty prompt is valid, like the constructor option; invalid input changes nothing.
+    agent.setSystemPrompt("");
+    expect(agent.system).toBe("");
+    expect(() => agent.setSystemPrompt(42 as unknown as string)).toThrow("setSystemPrompt() requires a system prompt string");
+    expect(agent.system).toBe("");
+
+    // reset() keeps the prompt installed by setSystemPrompt().
+    agent.reset();
+    expect(agent.messages).toEqual([{ role: "system", content: [{ type: "text", text: "" }] }]);
+  });
+
   it("requires a system prompt string but accepts an empty one", async () => {
     const client = fauxClient({ turns: () => ({ text: "answer" }) });
     for (const empty of ["", "   ", "\n\t "]) {
@@ -147,6 +170,7 @@ describe("Agent", () => {
     await expect(agent.run("two")).rejects.toThrow("already running");
     expect(() => agent.reset()).toThrow("already running");
     expect(() => agent.replaceMessages("p", [])).toThrow("already running");
+    expect(() => agent.setSystemPrompt("p")).toThrow("already running");
     release();
     await pending;
     await expect(agent.run("three")).resolves.toMatchObject({ stopReason: "completed" });

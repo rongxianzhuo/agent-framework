@@ -135,6 +135,22 @@ export class Agent {
   }
 
   /**
+   * Change the system prompt while keeping the rest of the conversation.
+   *
+   * The prompt must be a string and may be empty, like the constructor option.
+   * `reset()` keeps the new prompt; `replaceMessages()` replaces both halves.
+   */
+  setSystemPrompt(systemPrompt: string): void {
+    this.#assertIdle();
+    const prompt = requireSystemString(systemPrompt, "setSystemPrompt()");
+    this.#system = prompt;
+    this.#messages = [
+      { role: "system", content: [{ type: "text", text: prompt }] },
+      ...this.#messages.slice(1),
+    ];
+  }
+
+  /**
    * Start over with the current system prompt and configuration.
    *
    * The prompt is configuration, not conversation: a `replaceMessages()` call
@@ -337,4 +353,5 @@ function requireSystemString(value: unknown, caller: string): string {
   }
   return value;
 }
+
 

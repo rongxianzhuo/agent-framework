@@ -218,6 +218,7 @@ const saved = agent.messages;      // the saved file: turns only
 const prompt = agent.system;       // "You are a coding agent.", required by the call
 agent.reset();                     // restores the current system prompt
 agent.replaceMessages(prompt, saved);  // puts both halves back
+agent.setSystemPrompt("You are a reviewer.");  // changes the prompt, keeps the turns
 ```
 
 `agent.messages` is the transcript and `agent.system` is the prompt; together they
@@ -225,7 +226,8 @@ are the whole conversation. `replaceMessages(systemPrompt, messages)` takes them
 as two arguments, so a stored prompt and a stored transcript recombine exactly.
 The prompt is required by both the constructor and `replaceMessages()`, and must
 be a string in both; it may be empty, which is a conversation that says nothing
-up front rather than an error. The `messages` argument must not contain system
+up front rather than an error. `setSystemPrompt()` changes only the prompt while
+keeping the rest of the conversation, and accepts an empty string too. The `messages` argument must not contain system
 messages; a transcript carrying a second prompt is rejected rather than silently
 resolved in favour of one of them. Every check runs before anything is written,
 so a rejected call leaves the agent unchanged — tool-call/result pairing
@@ -308,7 +310,7 @@ resolved at construction. Invalid JSON or incomplete tool-call/result pairs thro
 
 `save()` snapshots the current transcript when called and overwrites the file
 with the non-system messages. The system prompt comes from the constructor's
-`system` option or from `replaceMessages()`. A file and a prompt recombine into a
+`system` option or from `setSystemPrompt()` or `replaceMessages()`. A file and a prompt recombine into a
 conversation, which is why `replaceMessages()` takes them as two arguments.
 Each saved message contains only the applicable fields from `role`, `content`,
 `toolCalls`, `toolCallId` and `toolName`. Content blocks (including images and
@@ -317,7 +319,8 @@ provider, tool details, `stopReason` and `isError` are omitted. Loading infers
 assistant `stopReason` as `toolUse` or `stop` and defaults tool-result `isError`
 to `false`; original error flags are not restored, but error text stays in
 `content`. Older files with extra fields can still be loaded.
-`run()`, `reset()` and `replaceMessages()` update the in-memory transcript. Await
+`run()`, `reset()`, `setSystemPrompt()` and `replaceMessages()` update the
+in-memory transcript. Await
 `agent.run()` before saving its new messages. For example, check `stopReason`
 before calling `save()` if your application only wants to archive completed runs.
 Snapshot contents reflect any compression and history replacements already

@@ -170,7 +170,8 @@ await agent.save();
 ```
 
 The file contains a JSON `Message[]` without system messages. A missing file
-starts an empty conversation. `save()` writes the full current history, including
+starts an empty conversation. `agent.setSystemPrompt()` changes the prompt
+without clearing the conversation. `save()` writes the full current history, including
 paired tool calls and results, and requires an existing parent directory. Context
 compression is reflected in the saved history. See
 [history persistence](docs/integration.md#json-history-persistence) for details.

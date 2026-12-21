@@ -116,6 +116,7 @@ export async function useAgent(historyFile: string): Promise<void> {
 
   const transcript: Message[] = agent.messages; // snapshot, safe to keep
   agent.replaceMessages(agent.system, transcript.slice(1));
+  agent.setSystemPrompt("Be brief.");
   agent.reset(); // back to the current system prompt
   console.log(agent.lastRequest?.usage, agent.lastRequest?.model);
 
