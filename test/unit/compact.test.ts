@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Agent, createSummarizingCompression, type CompressionContext, type Message, type Usage } from "../../src/index.js";
+import { Agent, createSummarizingCompression, type AfterCompressContext, type BeforeCompressContext, type CompressionContext, type Message, type Usage } from "../../src/index.js";
 import { fauxClient } from "../../src/faux.js";
 
 const usage = (inputTokens: number, outputTokens = 10): Usage => ({
@@ -94,6 +94,108 @@ describe("Agent.compact", () => {
     expect(await agent.compact()).toBe(true);
     expect(summarizer.requests).toHaveLength(0);
     expect(agent.messages).toHaveLength(3);
+  });
+
+  it("runs compression lifecycle hooks around compact with the compact trigger", async () => {
+    const events: string[] = [];
+    const beforeSeen: BeforeCompressContext[] = [];
+    const afterSeen: AfterCompressContext[] = [];
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "one", usage: usage(120) }] }),
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => { events.push("check"); return false; },
+        compress: ({ messages }) => { events.push("compress"); return [messages[0]!, ...summary()]; },
+      },
+      compressionHooks: {
+        beforeCompress: context => { events.push("before"); beforeSeen.push(context); },
+        afterCompress: context => { events.push("after"); afterSeen.push(context); },
+      },
+    });
+
+    await agent.run("first");
+    events.length = 0;
+    expect(await agent.compact()).toBe(true);
+
+    expect(events).toEqual(["before", "compress", "after"]);
+    expect(beforeSeen[0]).toMatchObject({ trigger: "compact" });
+    expect(beforeSeen[0] && "turn" in beforeSeen[0]).toBe(false);
+    expect(beforeSeen[0]?.usage?.inputTokens).toBe(120);
+    expect(beforeSeen[0]?.messages).toHaveLength(3);
+    expect(afterSeen[0]?.compressed).toHaveLength(2);
+    expect(agent.messages).toHaveLength(2);
+  });
+
+  it.each(["beforeCompress", "afterCompress"])(
+    "rejects and keeps history when %s fails during compact",
+    async failure => {
+      const agent = new Agent({
+        system: prompt,
+        client: fauxClient({ turns: [{ text: "one" }] }),
+        model: "test",
+        contextCompression: {
+          shouldCompress: () => false,
+          compress: ({ messages }) => [messages[0]!, ...summary()],
+        },
+        compressionHooks: failure === "beforeCompress"
+          ? { beforeCompress: () => { throw new Error("before failed"); } }
+          : { afterCompress: () => { throw new Error("after failed"); } },
+      });
+
+      await agent.run("first");
+      const before = agent.messages;
+      await expect(agent.compact()).rejects.toThrow(failure === "beforeCompress" ? "before failed" : "after failed");
+      expect(agent.messages).toEqual(before);
+    },
+  );
+
+  it("skips compression lifecycle hooks when compact is already aborted", async () => {
+    let calls = 0;
+    const controller = new AbortController();
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "one" }] }),
+      model: "test",
+      contextCompression: { shouldCompress: () => false, compress: () => summary() },
+      compressionHooks: {
+        beforeCompress: () => { calls += 1; },
+        afterCompress: () => { calls += 1; },
+      },
+    });
+
+    await agent.run("first");
+    const before = agent.messages;
+    controller.abort();
+    expect(await agent.compact({ signal: controller.signal })).toBe(false);
+    expect(calls).toBe(0);
+    expect(agent.messages).toEqual(before);
+  });
+
+  it("skips the strategy when beforeCompress aborts the signal", async () => {
+    let compressions = 0;
+    let afterCalls = 0;
+    const controller = new AbortController();
+    const agent = new Agent({
+      system: prompt,
+      client: fauxClient({ turns: [{ text: "one" }] }),
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: () => { compressions += 1; return summary(); },
+      },
+      compressionHooks: {
+        beforeCompress: () => { controller.abort(); },
+        afterCompress: () => { afterCalls += 1; },
+      },
+    });
+
+    await agent.run("first");
+    const before = agent.messages;
+    expect(await agent.compact({ signal: controller.signal })).toBe(false);
+    expect(compressions).toBe(0);
+    expect(afterCalls).toBe(0);
+    expect(agent.messages).toEqual(before);
   });
 
   it("returns false when compression is disabled", async () => {

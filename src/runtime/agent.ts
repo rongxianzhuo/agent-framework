@@ -2,7 +2,17 @@ import { copyMessages, type ContentBlock, type Message } from "../core/messages.
 import type { LLMClient, LLMEvent, LLMRequest, LLMStreamOptions } from "../core/client.js";
 import { run, type RunOptions, type RunResult } from "./run.js";
 import { describeTranscriptProblems, findTranscriptProblems } from "./transcript.js";
-import type { CompressionContext, ContextCompressionStrategy, LastRequestInfo } from "./compression.js";
+import type {
+  AfterCompressContext,
+  AfterCompressHook,
+  BeforeCompressContext,
+  BeforeCompressHook,
+  CompressionContext,
+  CompressionHooks,
+  CompressionTrigger,
+  ContextCompressionStrategy,
+  LastRequestInfo,
+} from "./compression.js";
 import type { TurnEndHook, RunHooks } from "./hooks.js";
 import { loadHistory, saveHistory } from "./history.js";
 import {
@@ -19,6 +29,8 @@ export interface AgentOptions extends Omit<RunOptions, "messages" | "signal"> {
   system: string;
   /** Omit or set null to disable automatic context compression. */
   contextCompression?: ContextCompressionStrategy | null;
+  /** Lifecycle hooks around compression; only run when compression is enabled. */
+  compressionHooks?: CompressionHooks;
   /** Load history on construction and set the destination for `save()`. */
   historyFile?: string;
 }
@@ -54,6 +66,10 @@ export class Agent {
   readonly #client: LLMClient;
   #system: string;
   readonly #compression: ContextCompressionStrategy | null | undefined;
+  readonly #compressionLifecycle: {
+    before: readonly BeforeCompressHook[];
+    after: readonly AfterCompressHook[];
+  };
   readonly #historyFile: string | undefined;
   #messages: Message[];
   #lastRequest: LastRequestInfo | undefined;
@@ -61,7 +77,7 @@ export class Agent {
   #running = false;
   #pendingSave: Promise<void> = Promise.resolve();
 
-  constructor({ system, contextCompression, historyFile, ...defaults }: AgentOptions) {
+  constructor({ system, contextCompression, compressionHooks, historyFile, ...defaults }: AgentOptions) {
     const prompt = requireSystemString(system, "new Agent()");
     const client = defaults.client;
     this.#client = client;
@@ -70,6 +86,10 @@ export class Agent {
       client: { name: client.name, stream: (request, options) => this.#stream(client, request, options) },
     };
     this.#compression = contextCompression;
+    this.#compressionLifecycle = {
+      before: resolveHookArray(compressionHooks?.beforeCompress, "beforeCompress"),
+      after: resolveHookArray(compressionHooks?.afterCompress, "afterCompress"),
+    };
     if (defaults.tools !== undefined) this.#defaults.tools = [...defaults.tools];
     this.#system = prompt;
     this.#historyFile = historyFile === undefined ? undefined : resolve(historyFile);
@@ -249,7 +269,13 @@ export class Agent {
       };
       if (context.signal?.aborted) return false;
 
+      const hookContext = compressionHookContext(context, "compact");
+      await runCompressionHooks(this.#compressionLifecycle.before, hookContext);
+      if (context.signal?.aborted) return false;
+
       const compressed = copyMessages([...(await this.#compression.compress(context))]);
+      const afterContext: AfterCompressContext = { ...hookContext, compressed };
+      await runCompressionHooks(this.#compressionLifecycle.after, afterContext);
       if (context.signal?.aborted) return false;
       this.#assertComplete(compressed);
 
@@ -293,11 +319,18 @@ export class Agent {
   }
 
   #compressionHooks(hooks: RunHooks | undefined, strategy: ContextCompressionStrategy): RunHooks {
-    const compress: TurnEndHook = async ({ messages, message, signal }) => {
+    const compress: TurnEndHook = async ({ turn, messages, message, signal }) => {
       const snapshot = copyMessages([...messages]);
       const context: CompressionContext = { messages: snapshot, usage: message.usage, signal };
       if (!await strategy.shouldCompress(context) || signal?.aborted) return;
+
+      const hookContext = compressionHookContext(context, "run", turn);
+      await runCompressionHooks(this.#compressionLifecycle.before, hookContext);
+      if (signal?.aborted) return;
+
       const compressed = copyMessages([...(await strategy.compress(context))]);
+      const afterContext: AfterCompressContext = { ...hookContext, compressed };
+      await runCompressionHooks(this.#compressionLifecycle.after, afterContext);
       return compressed;
     };
     const ended = hooks?.onTurnEnd;
@@ -338,6 +371,40 @@ export class Agent {
       throw new Error(`${describeTranscriptProblems(problems)} Supply the missing results with replaceMessages() or reset() before continuing.`);
     }
   }
+}
+
+function compressionHookContext(
+  context: CompressionContext,
+  trigger: CompressionTrigger,
+  turn?: number,
+): BeforeCompressContext {
+  const hookContext: BeforeCompressContext = {
+    trigger,
+    messages: context.messages,
+    usage: context.usage,
+    signal: context.signal,
+  };
+  if (turn !== undefined) hookContext.turn = turn;
+  return hookContext;
+}
+
+async function runCompressionHooks<C>(
+  hooks: readonly ((context: C) => void | Promise<void>)[],
+  context: C,
+): Promise<void> {
+  for (const hook of hooks) await hook(context);
+}
+
+function resolveHookArray<T extends (...args: never[]) => unknown>(
+  value: T | readonly T[] | undefined,
+  name: string,
+): readonly T[] {
+  if (value === undefined) return [];
+  const items = Array.isArray(value) ? value : [value as T];
+  for (const item of items) {
+    if (typeof item !== "function") throw new TypeError(`${name} must be a function or an array of functions.`);
+  }
+  return items as readonly T[];
 }
 
 /** Name a rejected argument's type for an error message, without echoing its value. */

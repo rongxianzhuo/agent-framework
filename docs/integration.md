@@ -435,8 +435,9 @@ The internal strategy runs before user `onTurnEnd` hooks, including per-call
 overrides. Compression never re-executes tools.
 
 The whole hook chain and both outgoing/stored transcripts must validate before
-history is committed. Predicate/compression exceptions return `kind: "hook"`;
-broken tool pairing returns `kind: "invalidRequest"`. Neither changes history.
+history is committed. Predicate, strategy and compression-hook exceptions return
+`kind: "hook"`; broken tool pairing returns `kind: "invalidRequest"`. Neither
+changes history.
 Cancellation before commit returns an aborted run and retains the original
 history. Once committed, the compressed history remains even if the next model
 request fails. No original-history archive is retained automatically.
@@ -455,6 +456,58 @@ messages, tool output and later hook edits are not counted yet. Use the current
 request to supplement that signal when necessary. Strategy model calls are
 external and do not add to the Agent's own request usage accounting. The low-level
 `run()` stays stateless; use its hooks directly for custom context management.
+
+### Compression lifecycle hooks
+
+Set `AgentOptions.compressionHooks` to run side effects around compression without
+mixing them into the strategy. `beforeCompress` runs only when a compression will
+happen: after `shouldCompress` accepts during a run, or directly before the
+strategy in `compact()`. `afterCompress` runs once the strategy has returned its
+replacement, before transcript validation and commit.
+
+```ts
+import { Agent, type CompressionHooks } from "agent-framework";
+
+const compressionHooks: CompressionHooks = {
+  beforeCompress: ({ trigger, turn, messages }) => {
+    log.info("compressing", trigger, turn, messages.length);
+  },
+  afterCompress: ({ trigger, compressed, usage }) => {
+    log.info("compressed", trigger, compressed.length, usage?.totalTokens);
+  },
+};
+
+const agent = new Agent({
+  client,
+  model: "gpt-4o-mini",
+  system: "Be helpful.",
+  contextCompression: strategy,
+  compressionHooks,
+});
+```
+
+Hooks receive `BeforeCompressContext` or `AfterCompressContext`:
+
+- `trigger`: `"run"` for end-of-turn compression, `"compact"` for `agent.compact()`.
+- `turn`: the 1-based turn index for `"run"`; absent for `"compact"`.
+- `messages`: the transcript handed to the strategy.
+- `usage`: the current turn's usage, or the latest request's usage for `compact()`.
+- `signal`: the cancellation signal, if any.
+- `compressed` (`afterCompress` only): the complete replacement transcript the
+  strategy returned.
+
+Each hook may be a function or an array of functions; arrays run in order and every
+hook runs unless one throws. Return values are ignored, so hooks observe or record
+rather than replace the transcript. A hook that throws aborts compression: a run
+reports `kind: "hook"` and keeps the old history, while `compact()` rejects and
+leaves history unchanged. Hooks do not run when compression is disabled,
+`shouldCompress` declines, or `compact()` returns false.
+
+`afterCompress` sees the strategy's output rather than the committed transcript.
+In a run it executes before remaining `onTurnEnd` hooks and before validation; in
+`compact()` it executes before validation. A later hook failure, cancellation or
+invalid replacement can still discard that output, so do not treat `afterCompress`
+as proof that history was committed. Hooks are also not inherited by `complete()`.
 
 ### The bundled summary strategy
 
@@ -507,8 +560,9 @@ compressed as well — calling it is the decision. It resolves to `true` once th
 strategy has returned, including when it handed back the transcript unchanged, and
 `false` only when compression is disabled, a `run()` is in flight, or the signal was
 already aborted. It leaves `historyFile` alone, and rejects a replacement that would
-break tool-call pairing, leaving history unchanged. Because no turn is in flight, the
-strategy's `usage` is the agent's latest request.
+break tool-call pairing, leaving history unchanged. Compression hooks run around it
+with `trigger: "compact"`. Because no turn is in flight, the strategy's `usage` is
+the agent's latest request.
 
 The summary request is a plain conversation, not a rewritten one. It carries the
 agent's own system message, then the dropped messages exactly as they are, then a

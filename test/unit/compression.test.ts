@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   Agent, defineTool, textResult,
-  type CompressionContext, type ContextCompressionStrategy, type LLMClient, type Message, type Usage,
+  type AfterCompressContext, type BeforeCompressContext, type CompressionContext,
+  type ContextCompressionStrategy, type LLMClient, type Message, type Usage,
 } from "../../src/index.js";
 import { fauxClient } from "../../src/faux.js";
 
@@ -170,6 +171,146 @@ describe("Agent context compression", () => {
     setTimeout(() => controller.abort(), 10);
     const result = await agent.run("original", { signal: controller.signal });
     expect(result.stopReason).toBe("aborted");
+  });
+
+  it("runs compression lifecycle hooks around the strategy in order", async () => {
+    const events: string[] = [];
+    const beforeSeen: BeforeCompressContext[] = [];
+    const afterSeen: AfterCompressContext[] = [];
+    const client = fauxClient({ turns: [{ text: "one", usage: usage(250_000) }, { text: "two" }] });
+    const agent = new Agent({
+      system: "test prompt",
+      client,
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => { events.push("check"); return true; },
+        compress: ({ messages }) => { events.push("compress"); return [messages[0]!, ...summary()]; },
+      },
+      compressionHooks: {
+        beforeCompress: [
+          context => { events.push("before-1"); beforeSeen.push(context); },
+          () => { events.push("before-2"); },
+        ],
+        afterCompress: context => { events.push("after"); afterSeen.push(context); },
+      },
+      hooks: { onTurnEnd: [({ messages }) => { events.push("user"); return messages; }] },
+    });
+
+    await agent.run("first");
+
+    expect(events).toEqual(["check", "before-1", "before-2", "compress", "after", "user"]);
+    expect(beforeSeen[0]).toMatchObject({ trigger: "run", turn: 1 });
+    expect(beforeSeen[0]?.usage?.inputTokens).toBe(250_000);
+    expect(beforeSeen[0]?.messages.at(-1)).toMatchObject({ role: "assistant" });
+    expect(afterSeen[0]).toMatchObject({ trigger: "run", turn: 1 });
+    expect(afterSeen[0]?.messages).toEqual(beforeSeen[0]?.messages);
+    expect(afterSeen[0]?.compressed).toHaveLength(2);
+    expect(agent.messages).toHaveLength(2);
+  });
+
+  it("skips compression lifecycle hooks when shouldCompress declines", async () => {
+    const calls: string[] = [];
+    const client = fauxClient({ turns: [{ text: "ok", usage: usage(10) }] });
+    const agent = new Agent({
+      system: "test prompt",
+      client,
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => false,
+        compress: () => { throw new Error("must not compress"); },
+      },
+      compressionHooks: {
+        beforeCompress: () => { calls.push("before"); },
+        afterCompress: () => { calls.push("after"); },
+      },
+    });
+
+    await agent.run("original");
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["beforeCompress", "afterCompress"])(
+    "reports a %s failure as a hook error without changing history",
+    async failure => {
+      let compressions = 0;
+      const client = fauxClient({ turns: [{ text: "ok", usage: usage(250_000) }] });
+      const agent = new Agent({
+        system: "test prompt",
+        client,
+        model: "test",
+        contextCompression: {
+          shouldCompress: () => true,
+          compress: ({ messages }) => { compressions += 1; return [messages[0]!, ...summary()]; },
+        },
+        compressionHooks: failure === "beforeCompress"
+          ? { beforeCompress: () => { throw new Error("before failed"); } }
+          : { afterCompress: () => { throw new Error("after failed"); } },
+      });
+
+      const result = await agent.run("original");
+      expect(result.stopReason).toBe("error");
+      expect(result.error?.kind).toBe("hook");
+      expect(compressions).toBe(failure === "beforeCompress" ? 0 : 1);
+      expect(agent.messages[1]).toMatchObject({ role: "user" });
+    },
+  );
+
+  it("stops the beforeCompress chain at the first failure", async () => {
+    const calls: string[] = [];
+    const client = fauxClient({ turns: [{ text: "ok", usage: usage(250_000) }] });
+    const agent = new Agent({
+      system: "test prompt",
+      client,
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => true,
+        compress: () => { calls.push("compress"); return summary(); },
+      },
+      compressionHooks: {
+        beforeCompress: [
+          () => { calls.push("first"); throw new Error("stop"); },
+          () => { calls.push("second"); },
+        ],
+      },
+    });
+
+    const result = await agent.run("original");
+    expect(result.error?.kind).toBe("hook");
+    expect(calls).toEqual(["first"]);
+  });
+
+  it("does not run compression lifecycle hooks for complete()", async () => {
+    let calls = 0;
+    const client = fauxClient({ turns: [{ text: "ok", usage: usage(250_000) }] });
+    const agent = new Agent({
+      system: "test prompt",
+      client,
+      model: "test",
+      contextCompression: {
+        shouldCompress: () => true,
+        compress: () => summary(),
+      },
+      compressionHooks: {
+        beforeCompress: () => { calls += 1; },
+        afterCompress: () => { calls += 1; },
+      },
+    });
+
+    await agent.complete([
+      { role: "system", content: [{ type: "text", text: "test prompt" }] },
+      { role: "user", content: [{ type: "text", text: "original" }] },
+    ]);
+    expect(calls).toBe(0);
+  });
+
+  it("rejects a compression hook that is not a function", () => {
+    expect(() => new Agent({
+      system: "test prompt",
+      client: fauxClient({ turns: [] }),
+      model: "test",
+      contextCompression: { shouldCompress: () => false, compress: () => summary() },
+      compressionHooks: { beforeCompress: "not a function" as never },
+    })).toThrow("beforeCompress must be a function or an array of functions");
   });
 
   it("composes with a user onTurnEnd hook, running the strategy first", async () => {

@@ -395,6 +395,26 @@ const agent = new Agent({
 the leading system message. The check runs at the end of every turn, including
 turns that ran tools; a valid replacement becomes the history the run continues
 from. Omit the strategy or set it to `null` to disable it.
+To run unrelated work around compression, set `compressionHooks` alongside the
+strategy. `beforeCompress` runs only when compression will happen and `afterCompress`
+runs after the strategy returns a replacement; each receives `trigger` (`"run"` or
+`"compact"`), `messages`, `usage`, `signal` (plus `turn` during runs), and
+`afterCompress` also gets `compressed`. Hooks run in order, cannot replace the transcript, and throwing aborts
+compression without changing history. See the guide for commit timing.
+
+```ts
+const agent = new Agent({
+  client,
+  model: "gpt-4o",
+  system: "Be helpful.",
+  contextCompression: compression,
+  compressionHooks: {
+    beforeCompress: ({ trigger }) => log.info("compressing", trigger),
+    afterCompress: ({ compressed }) => log.info("compressed to", compressed.length),
+  },
+});
+```
+
 `agent.lastRequest` exposes the latest individual request's model, provider and
 optional usage across runs. See the guide for failure and hook semantics.
 

@@ -37,3 +37,40 @@ export interface ContextCompressionStrategy {
   shouldCompress(context: CompressionContext): boolean | Promise<boolean>;
   compress(context: CompressionContext): readonly Message[] | Promise<readonly Message[]>;
 }
+
+/** Which path started a compression pass. */
+export type CompressionTrigger = "run" | "compact";
+
+/** State seen by `beforeCompress` hooks before the strategy runs. */
+export interface BeforeCompressContext {
+  /** `"run"` for end-of-turn compression, `"compact"` for `Agent.compact()`. */
+  trigger: CompressionTrigger;
+  /** 1-based turn index when triggered by a run; absent for `compact()`. */
+  turn?: number;
+  /** The transcript handed to the strategy, detached from live history. */
+  messages: readonly Message[];
+  /** Usage of the turn that triggered compression; `compact()` uses the latest request. */
+  usage: Usage | undefined;
+  signal: AbortSignal | undefined;
+}
+
+/** State seen by `afterCompress` hooks once the strategy returned a replacement. */
+export interface AfterCompressContext extends BeforeCompressContext {
+  /** The complete replacement transcript returned by the strategy. */
+  compressed: readonly Message[];
+}
+
+export type BeforeCompressHook = (context: BeforeCompressContext) => void | Promise<void>;
+export type AfterCompressHook = (context: AfterCompressContext) => void | Promise<void>;
+
+/**
+ * Side-effect hooks around compression, independent of the strategy.
+ *
+ * Hooks run in order and do not replace the transcript; throwing aborts the
+ * compression and leaves history unchanged. `afterCompress` runs as soon as the
+ * strategy returns, before transcript validation and commit.
+ */
+export interface CompressionHooks {
+  beforeCompress?: BeforeCompressHook | readonly BeforeCompressHook[];
+  afterCompress?: AfterCompressHook | readonly AfterCompressHook[];
+}

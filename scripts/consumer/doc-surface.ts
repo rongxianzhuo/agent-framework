@@ -17,6 +17,9 @@ import {
   MessageAccumulator,
   type AgentEvent,
   type AgentOptions,
+  type AfterCompressContext,
+  type BeforeCompressContext,
+  type CompressionHooks,
   type ContextCompressionStrategy,
   type SummarizingCompressionOptions,
   type CompressionReport,
@@ -75,11 +78,20 @@ const summarizingOptions: SummarizingCompressionOptions = {
   onError: error => console.warn(error.message),
 };
 const bundled: ContextCompressionStrategy = createSummarizingCompression(summarizingOptions);
+const compressionHooks: CompressionHooks = {
+  beforeCompress: ({ trigger, turn, messages }: BeforeCompressContext) => {
+    console.log(trigger, turn, messages.length);
+  },
+  afterCompress: ({ trigger, compressed }: AfterCompressContext) => {
+    console.log(trigger, compressed.length);
+  },
+};
 export const compressedAgent = new Agent({
   client: fauxClient({ turns: [{ text: "hello" }] }),
   model: "gpt-4o-mini",
   system: "Be brief.",
   contextCompression: bundled,
+  compressionHooks,
 });
 
 // Compressing without a model request.
@@ -96,6 +108,7 @@ export function agentOptions(historyFile: string): AgentOptions {
     system: "Be brief.", // becomes a leading system message
     historyFile, // JSON persistence; resolved against the working directory
     contextCompression: strategy,
+    compressionHooks,
     tools: [read, search],
     maxTurns: 12,
     parallelTools: true,

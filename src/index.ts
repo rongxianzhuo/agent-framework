@@ -84,7 +84,17 @@ export {
   type AgentOptions,
   type AgentRunOptions,
 } from "./runtime/agent.js";
-export type { CompressionContext, ContextCompressionStrategy, LastRequestInfo } from "./runtime/compression.js";
+export type {
+  AfterCompressContext,
+  AfterCompressHook,
+  BeforeCompressContext,
+  BeforeCompressHook,
+  CompressionContext,
+  CompressionHooks,
+  CompressionTrigger,
+  ContextCompressionStrategy,
+  LastRequestInfo,
+} from "./runtime/compression.js";
 export type { FollowupOptions, FollowupResult } from "./runtime/followup-suggestions.js";
 export {
   createSummarizingCompression,
