@@ -651,7 +651,7 @@ it against a rate limit or cost budget.
 | `agent-framework/faux` | A scripted client for tests |
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
-| `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result |
+| `agent-framework/workflow` | `Node` for one bounded output-tool turn, and `DocumentEditorNode` for multi-turn document editing |
 | `agent-framework/followup` | `suggestFollowups` and its types, for input-box suggestions |
 
 The split exists so that importing the loop does not load an HTTP adapter. Import
@@ -687,6 +687,36 @@ The generated tool requires every declared field and rejects extra fields.
 `run()` returns the value of a single field and returns an object for other field
 counts. An `outputTool` callback receives the same prompt string and can return a
 declaration or a full `defineTool(...)` definition for custom execution.
+
+## Document editing node
+
+`DocumentEditorNode` edits an in-memory document through three model tools —
+`read_document`, `write_document` and `edit_document` — and returns the current
+document when the model replies without calling a tool:
+
+```ts
+import { DocumentEditorNode } from "agent-framework/workflow";
+
+const editor = new DocumentEditorNode({
+  client,
+  model,
+  document: "Draft text.",
+  messages: priorConversation, // optional context before the task prompt
+});
+
+const updated = await editor.run("Make the tone more formal.", { signal });
+```
+
+There is no turn limit; cancel a long edit with `signal`. Each `run()` starts
+from the constructor's document, so concurrent runs do not share intermediate
+state. The optional `messages` array is copied at construction and placed after
+the node's system prompt and before the task prompt; system messages in it are
+kept as context. `read_document` returns the current draft, `write_document` replaces the
+whole document with `{ content }`, and `edit_document` replaces exact literal
+text (`{ old_string, new_string, replace_all? }`) with the same matching rules
+as `edit_file`. Tool failures come back to the model as tool errors so it can
+retry; a provider failure or cancellation rejects without returning a partial
+document.
 
 ## The message model
 

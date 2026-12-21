@@ -58,7 +58,7 @@ your process:
 | `agent-framework/faux` | A scripted `LLMClient` for tests. |
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
 | `agent-framework/tools` | Optional text/image reader, text writer and editor factories. |
-| `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result. |
+| `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result, and `DocumentEditorNode`, whose model edits an in-memory document through read/write/edit tools. |
 | `agent-framework/followup` | `suggestFollowups`, which suggests the user's next action for an input box. |
 
 Requires Node 22 or later. TypeScript consumers need `@types/node`; the
