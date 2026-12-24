@@ -13,7 +13,7 @@ import type {
   ContextCompressionStrategy,
   LastRequestInfo,
 } from "./compression.js";
-import type { TurnEndHook, RunHooks } from "./hooks.js";
+import type { RunHooks, ToolCallHook, TurnEndHook } from "./hooks.js";
 import { loadHistory, saveHistory } from "./history.js";
 import {
   followupInstructionMessage,
@@ -64,6 +64,7 @@ export interface AgentCompactOptions {
 export class Agent {
   readonly #defaults: Omit<RunOptions, "messages" | "signal">;
   readonly #client: LLMClient;
+  readonly #toolOverrides = new Map<string, string>();
   #system: string;
   readonly #compression: ContextCompressionStrategy | null | undefined;
   readonly #compressionLifecycle: {
@@ -212,7 +213,9 @@ export class Agent {
         messages.push({ role: "user", content: structuredClone(content) });
       }
       const settings = { ...this.#defaults, ...options, messages };
-      if (this.#compression != null) settings.hooks = this.#compressionHooks(settings.hooks, this.#compression);
+      let hooks = this.#toolOverrideHooks(settings.hooks);
+      if (this.#compression != null) hooks = this.#compressionHooks(hooks, this.#compression);
+      settings.hooks = hooks;
       const result = await run(settings);
       this.#messages = copyMessages(result.messages);
       this.#lastRunCompleted = result.stopReason === "completed";
@@ -240,12 +243,50 @@ export class Agent {
    */
   async complete(messages: readonly Message[], options: AgentCompleteOptions = {}): Promise<RunResult> {
     const { hooks: _defaultHooks, onEvent: _defaultOnEvent, ...defaults } = this.#defaults;
-    return run({
+    const settings = {
       ...defaults,
       ...options,
       client: this.#client,
       messages: copyMessages(messages),
-    });
+    };
+    settings.hooks = this.#toolOverrideHooks(settings.hooks);
+    return run(settings);
+  }
+
+  /**
+   * Short-circuit a configured tool for the next calls that ask for it.
+   *
+   * The tool stays in the model's tool list, so the request prefix and prompt
+   * cache are unchanged. When the model calls it, the configured reply is
+   * returned as a normal tool result and the tool's `execute` never runs.
+   */
+  setToolOverride(toolName: string, text: string): void {
+    if (typeof toolName !== "string") throw new TypeError("setToolOverride() requires a tool name string.");
+    if (typeof text !== "string") throw new TypeError("setToolOverride() requires a reply text string.");
+    const tools = this.#defaults.tools ?? [];
+    if (!tools.some(tool => tool.name === toolName)) {
+      const available = tools.map(tool => tool.name).join(", ") || "none";
+      throw new Error(`Unknown tool "${toolName}". Available: ${available}.`);
+    }
+    this.#toolOverrides.set(toolName, text);
+  }
+
+  /** Short-circuit every configured tool with the same reply text. */
+  setToolOverrideForAll(text: string): void {
+    if (typeof text !== "string") throw new TypeError("setToolOverrideForAll() requires a reply text string.");
+    for (const tool of this.#defaults.tools ?? []) {
+      this.#toolOverrides.set(tool.name, text);
+    }
+  }
+
+  /** Restore one tool overridden by `setToolOverride()`. Does nothing if absent. */
+  clearToolOverride(toolName: string): void {
+    this.#toolOverrides.delete(toolName);
+  }
+
+  /** Restore every tool overridden by `setToolOverride()`. */
+  clearToolOverrides(): void {
+    this.#toolOverrides.clear();
   }
 
   /**
@@ -316,6 +357,19 @@ export class Agent {
       request.providerOptions = this.#defaults.providerOptions;
     }
     return runFollowupRequest(this.#client, request, messages, signal);
+  }
+
+  #toolOverrideHooks(hooks: RunHooks | undefined): RunHooks {
+    const override: ToolCallHook = ({ call }) => {
+      const text = this.#toolOverrides.get(call.name);
+      if (text === undefined) return undefined;
+      return { result: { content: [{ type: "text", text }], isError: false } };
+    };
+    const existing = hooks?.onToolCall;
+    return {
+      ...hooks,
+      onToolCall: [override, ...(existing === undefined ? [] : Array.isArray(existing) ? existing : [existing])],
+    };
   }
 
   #compressionHooks(hooks: RunHooks | undefined, strategy: ContextCompressionStrategy): RunHooks {

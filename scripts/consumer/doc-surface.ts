@@ -133,6 +133,11 @@ export async function useAgent(historyFile: string): Promise<void> {
   agent.reset(); // back to the current system prompt
   console.log(agent.lastRequest?.usage, agent.lastRequest?.model);
 
+  agent.setToolOverride("read_file", "read_file is temporarily unavailable.");
+  agent.setToolOverrideForAll("all tools are temporarily unavailable.");
+  agent.clearToolOverride("read_file");
+  agent.clearToolOverrides();
+
   // A stateless conversation: same configuration, no effect on the agent.
   const side: RunResult = await agent.complete([
     { role: "system", content: [{ type: "text", text: "You summarise diffs." }] },

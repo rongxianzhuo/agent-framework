@@ -287,6 +287,31 @@ them per call; they apply to this call only.
 Because it reads no instance state, `complete()` may be called while `run()` is in
 flight. Two concurrent `run()` calls remain rejected.
 
+### Temporarily overriding a tool's result
+
+Use `agent.setToolOverride(name, text)` to make a configured tool return fixed
+text without executing it. The tool remains in the model's tool list, so the
+request prefix and provider prompt cache stay unchanged.
+
+```ts
+agent.setToolOverride("web_search", "web_search is temporarily unavailable; answer from existing context.");
+await agent.run("What changed today?");
+agent.clearToolOverride("web_search"); // restore the real tool
+```
+
+Use `agent.setToolOverrideForAll(text)` to give every configured tool the same
+reply in one call; it replaces existing per-tool replies. `clearToolOverride(name)`
+restores one tool and `clearToolOverrides()` clears all. Setting an unknown tool
+name throws. Overrides are in-memory Agent state: they are
+not written to `historyFile`, are not cleared by `reset()`, and apply to both
+`run()` and `complete()`. Changes affect subsequent tool calls, including calls
+later in an in-flight run; a tool that is already executing is not interrupted.
+
+The synthetic result is a normal successful `toolResult` with the given text, so
+the loop emits `tool_start` and `tool_end` and the model sees the text as the tool
+answer. The internal override runs before user `onToolCall` hooks, while
+`onToolResult` hooks still see and may rewrite the returned result.
+
 ## JSON history persistence
 
 Pass `historyFile` when constructing an Agent, then call `save()` when you want
