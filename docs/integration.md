@@ -284,6 +284,17 @@ transcript is discarded after the call, so compressing it would spend a summary
 request on history nobody will read. If a completion needs hooks or events, pass
 them per call; they apply to this call only.
 
+`toolOverride` controls how `complete()` treats tool calls:
+
+- `"inherit"` (default): use the agent's `setToolOverride()` / `setToolOverrideForAll()` overrides.
+- `"allow"`: ignore the agent's overrides and allow real tool execution.
+- `"deny"` or `{ deny: text }`: reject every tool call with `isError: true` and the given text; `"deny"` uses `"Tool calls are not allowed in this completion."`.
+
+```ts
+await agent.complete(messages, { toolOverride: "allow" });
+await agent.complete(messages, { toolOverride: { deny: "Tool use is disabled here." } });
+```
+
 Because it reads no instance state, `complete()` may be called while `run()` is in
 flight. Two concurrent `run()` calls remain rejected.
 
@@ -303,9 +314,11 @@ Use `agent.setToolOverrideForAll(text)` to give every configured tool the same
 reply in one call; it replaces existing per-tool replies. `clearToolOverride(name)`
 restores one tool and `clearToolOverrides()` clears all. Setting an unknown tool
 name throws. Overrides are in-memory Agent state: they are
-not written to `historyFile`, are not cleared by `reset()`, and apply to both
-`run()` and `complete()`. Changes affect subsequent tool calls, including calls
-later in an in-flight run; a tool that is already executing is not interrupted.
+not written to `historyFile`, are not cleared by `reset()`, and apply to `run()`
+and by default to `complete()` (which can opt out with `toolOverride: "allow"` or
+replace them with `toolOverride: "deny"` / `{ deny: text }`). Changes affect
+subsequent tool calls, including calls later in an in-flight run; a tool that is
+already executing is not interrupted.
 
 The synthetic result is a normal successful `toolResult` with the given text, so
 the loop emits `tool_start` and `tool_end` and the model sees the text as the tool

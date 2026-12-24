@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { Agent, defineTool, textResult, type AgentEvent, type Message } from "../../src/index.js";
+import {
+  Agent,
+  defineTool,
+  textResult,
+  type AgentEvent,
+  type CompleteToolOverridePolicy,
+  type Message,
+} from "../../src/index.js";
 import { fauxClient } from "../../src/faux.js";
 
 const searchDefinition = (execute: () => ReturnType<typeof textResult>) => defineTool<{ query?: string }>({
@@ -192,6 +199,76 @@ describe("Agent tool overrides", () => {
     expect(parentHooks).toBe(0);
     expect(parentEvents).toBe(0);
     expect(toolResult(result.messages, "c1")?.content).toEqual([{ type: "text", text: "complete stub" }]);
+  });
+
+  it("allows all tools in complete() when toolOverride is allow", async () => {
+    const execute = vi.fn(() => textResult("live result"));
+    const webSearch = searchDefinition(execute);
+    const client = fauxClient({ turns: [
+      { toolCalls: [{ id: "c1", name: "web_search", args: {} }] },
+      { text: "done" },
+    ] });
+    const agent = new Agent({ system: "test prompt", client, model: "test", tools: [webSearch] });
+    agent.setToolOverride("web_search", "stub");
+
+    const result = await agent.complete([
+      { role: "system", content: [{ type: "text", text: "test prompt" }] },
+      { role: "user", content: [{ type: "text", text: "search" }] },
+    ], { toolOverride: "allow" });
+
+    expect(result.stopReason).toBe("completed");
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(toolResult(result.messages, "c1")).toMatchObject({
+      isError: false,
+      content: [{ type: "text", text: "live result" }],
+    });
+  });
+
+  it("denies all tools in complete() with default or custom denial text", async () => {
+    const cases: [CompleteToolOverridePolicy, string][] = [
+      ["deny", "Tool calls are not allowed in this completion."],
+      [{ deny: "custom denial" }, "custom denial"],
+    ];
+
+    for (const [toolOverride, expected] of cases) {
+      const execute = vi.fn(() => textResult("live result"));
+      const webSearch = searchDefinition(execute);
+      const client = fauxClient({ turns: [
+        { toolCalls: [{ id: "c1", name: "web_search", args: {} }] },
+        { text: "done" },
+      ] });
+      const agent = new Agent({ system: "test prompt", client, model: "test", tools: [webSearch] });
+      agent.setToolOverride("web_search", "stub");
+
+      const result = await agent.complete([
+        { role: "system", content: [{ type: "text", text: "test prompt" }] },
+        { role: "user", content: [{ type: "text", text: "search" }] },
+      ], { toolOverride });
+
+      expect(result.stopReason).toBe("completed");
+      expect(execute).not.toHaveBeenCalled();
+      expect(toolResult(result.messages, "c1")).toMatchObject({
+        isError: true,
+        content: [{ type: "text", text: expected }],
+      });
+    }
+  });
+
+  it("rejects an invalid complete() toolOverride policy", async () => {
+    const webSearch = searchDefinition(() => textResult("live result"));
+    const agent = new Agent({
+      system: "test prompt",
+      client: fauxClient({ turns: [] }),
+      model: "test",
+      tools: [webSearch],
+    });
+
+    await expect(agent.complete([
+      { role: "system", content: [{ type: "text", text: "test prompt" }] },
+      { role: "user", content: [{ type: "text", text: "search" }] },
+    ], { toolOverride: "invalid" as never })).rejects.toThrow(
+      'toolOverride must be "allow", "inherit", "deny", or { deny: string }.',
+    );
   });
 
   it("lets onToolResult hooks rewrite an override while skipping user onToolCall hooks", async () => {

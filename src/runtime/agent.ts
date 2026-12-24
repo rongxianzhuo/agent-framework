@@ -24,6 +24,8 @@ import {
 import { toToolSpec } from "../tools/definition.js";
 import { resolve } from "node:path";
 
+const DEFAULT_COMPLETE_DENY_TEXT = "Tool calls are not allowed in this completion.";
+
 /** Defaults for one conversation, with optional JSON history persistence. */
 export interface AgentOptions extends Omit<RunOptions, "messages" | "signal"> {
   system: string;
@@ -39,13 +41,25 @@ export interface AgentOptions extends Omit<RunOptions, "messages" | "signal"> {
 export type AgentRunOptions = Omit<RunOptions, "client" | "model" | "messages" | "tools">;
 
 /**
+ * How `complete()` applies tool overrides.
+ *
+ * `"allow"` ignores the agent's overrides, `"inherit"` uses them, and `"deny"`
+ * or `{ deny: text }` rejects every tool call with the given text.
+ */
+export type CompleteToolOverridePolicy = "allow" | "inherit" | "deny" | { deny: string };
+
+/**
  * Overrides for `complete()`.
  *
  * The shape matches `AgentRunOptions`, but the defaults differ: the agent's own
  * `hooks` and `onEvent` are not inherited, so a stateless completion never runs
  * the conversation's interception points or reports into its event stream.
+ * Tool overrides default to `"inherit"` and can be changed with `toolOverride`.
  */
-export type AgentCompleteOptions = AgentRunOptions;
+export type AgentCompleteOptions = AgentRunOptions & {
+  /** Defaults to `"inherit"`. */
+  toolOverride?: CompleteToolOverridePolicy;
+};
 
 /** A text input or structured user content, including images. */
 export type AgentInput = string | readonly ContentBlock[];
@@ -240,16 +254,21 @@ export class Agent {
    * is not prepended and no system message is added when the transcript has none.
    * The same idle check as `run()` does not apply, so this may be called while the
    * agent is running.
+   *
+   * `toolOverride` controls this call's tool behavior: `"inherit"` (default)
+   * uses the agent's overrides, `"allow"` ignores them, and `"deny"` or
+   * `{ deny: text }` rejects every tool call with the denial text.
    */
   async complete(messages: readonly Message[], options: AgentCompleteOptions = {}): Promise<RunResult> {
     const { hooks: _defaultHooks, onEvent: _defaultOnEvent, ...defaults } = this.#defaults;
+    const { toolOverride = "inherit", ...completeOptions } = options;
     const settings = {
       ...defaults,
-      ...options,
+      ...completeOptions,
       client: this.#client,
       messages: copyMessages(messages),
     };
-    settings.hooks = this.#toolOverrideHooks(settings.hooks);
+    settings.hooks = this.#toolOverrideHooks(settings.hooks, toolOverride);
     return run(settings);
   }
 
@@ -359,12 +378,27 @@ export class Agent {
     return runFollowupRequest(this.#client, request, messages, signal);
   }
 
-  #toolOverrideHooks(hooks: RunHooks | undefined): RunHooks {
-    const override: ToolCallHook = ({ call }) => {
-      const text = this.#toolOverrides.get(call.name);
-      if (text === undefined) return undefined;
-      return { result: { content: [{ type: "text", text }], isError: false } };
-    };
+  #toolOverrideHooks(
+    hooks: RunHooks | undefined,
+    policy: CompleteToolOverridePolicy = "inherit",
+  ): RunHooks {
+    let override: ToolCallHook;
+    if (policy === "inherit") {
+      override = ({ call }) => {
+        const text = this.#toolOverrides.get(call.name);
+        if (text === undefined) return undefined;
+        return { result: { content: [{ type: "text", text }], isError: false } };
+      };
+    } else if (policy === "allow") {
+      return hooks ?? {};
+    } else if (policy === "deny") {
+      override = () => ({ deny: DEFAULT_COMPLETE_DENY_TEXT });
+    } else if (typeof policy === "object" && policy !== null && typeof policy.deny === "string") {
+      const text = policy.deny;
+      override = () => ({ deny: text });
+    } else {
+      throw new TypeError('toolOverride must be "allow", "inherit", "deny", or { deny: string }.');
+    }
     const existing = hooks?.onToolCall;
     return {
       ...hooks,

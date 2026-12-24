@@ -83,6 +83,7 @@ export {
   type AgentInput,
   type AgentOptions,
   type AgentRunOptions,
+  type CompleteToolOverridePolicy,
 } from "./runtime/agent.js";
 export type {
   AfterCompressContext,

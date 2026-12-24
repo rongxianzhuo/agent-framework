@@ -23,6 +23,7 @@ import {
   type ContextCompressionStrategy,
   type SummarizingCompressionOptions,
   type CompressionReport,
+  type CompleteToolOverridePolicy,
   type Message,
   type BeforeRequestUpdate,
   type RunHooks,
@@ -139,11 +140,16 @@ export async function useAgent(historyFile: string): Promise<void> {
   agent.clearToolOverrides();
 
   // A stateless conversation: same configuration, no effect on the agent.
+  const completeToolOverride: CompleteToolOverridePolicy = { deny: "Tool use is disabled here." };
   const side: RunResult = await agent.complete([
     { role: "system", content: [{ type: "text", text: "You summarise diffs." }] },
     { role: "user", content: [{ type: "text", text: "diff" }] },
-  ], { maxTurns: 3 });
+  ], { maxTurns: 3, toolOverride: completeToolOverride });
   console.log(side.messages.at(-1), side.usage, side.stopReason);
+  await agent.complete([
+    { role: "system", content: [{ type: "text", text: "You summarise diffs." }] },
+    { role: "user", content: [{ type: "text", text: "diff" }] },
+  ], { toolOverride: "allow" });
 }
 
 // The event table in the guide: every member has to exist and be narrowable.

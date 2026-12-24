@@ -233,6 +233,8 @@ same `RunResult`, but its `messages`, `lastRequest` and `historyFile` are untouc
 and the agent's default `hooks` and `onEvent` do not run. The transcript is used
 exactly as given, so its system prompt is the one in effect. Context compression
 is skipped: the transcript is thrown away, so summarising it would waste a request.
+`toolOverride` defaults to `"inherit"`; use `"allow"` to ignore the agent's tool
+overrides, or `"deny"` / `{ deny: text }` to reject every tool call.
 
 To disable a configured tool temporarily without changing the tool list, set a
 fixed result with `agent.setToolOverride(name, text)`:
@@ -247,9 +249,8 @@ The model still sees the tool definition, so the prompt cache stays valid, but a
 call to the overridden tool skips `execute()` and receives the configured text as
 a normal tool result. `setToolOverrideForAll(text)` applies one reply to every
 configured tool; `clearToolOverride(name)` restores one and `clearToolOverrides()`
-restores all. Overrides are
-in-memory state, apply to `run()` and `complete()`, and are not cleared by
-`reset()` or written to `historyFile`.
+restores all. Overrides are in-memory state, apply to `run()` and by default to
+`complete()`, and are not cleared by `reset()` or written to `historyFile`.
 
 Each definition keeps its own argument type, which is why a collection holding
 tools of different shapes is typed `AnyTool[]` (`AnyTool` is `ToolDefinition<never>`).
