@@ -54,6 +54,7 @@ import {
   type EditFileArgs,
   type GenerateImageArgs,
   type GenerateImageToolOptions,
+  type GeneratedImage,
   type ListDirectoryArgs,
   type ReadFileArgs,
   type WriteFileArgs,
@@ -199,6 +200,7 @@ const imageOptions: GenerateImageToolOptions = {
   transparent: false,
   compress: true,
   rootDir: "/srv/workspace",
+  formatResult: (image: GeneratedImage) => textResult(`Saved ${image.path}`, { bytes: image.bytes }),
 };
 export const generateImageTool = createGenerateImageTool(imageOptions);
 const imageArgs: GenerateImageArgs = { prompt: "a red fox" };

@@ -334,7 +334,10 @@ transparent entry; the trade-off is color precision, not dimensions. Set
 non-interlaced PNGs. The tool returns a text confirmation with the generated
 filename and byte counts, not an image block; pair it with a `read_image` tool
 rooted at the same directory when the model needs to inspect the result.
-Compression is a factory setting, not a model argument.
+Compression is a factory setting, not a model argument. The factory option
+`formatResult(image, ctx)` can replace the default `ToolResult` after a successful
+save; it receives `{ path, prompt, model, size, transparent, compressed,
+originalBytes, bytes }` and may return either a `ToolResult` or a promise of one.
 
 `read_file` rejects obvious binary content and invalid UTF-8 rather than sending
 garbled text to the model. Detection uses contents, not filename extensions;

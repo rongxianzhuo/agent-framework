@@ -920,7 +920,10 @@ writes inside its required `rootDir`.
   input. Set `compress: false` to write the API PNG byte-for-byte. The tool returns
   a text confirmation with the generated filename and byte counts, not an image
   block, so pair it with a `read_image` tool rooted at the same directory when the
-  model needs to inspect the saved image.
+  model needs to inspect the saved image. A factory `formatResult(image, ctx)`
+  callback can replace the default `ToolResult` after a successful save; it
+  receives `GeneratedImage` metadata and may return a `ToolResult` or a promise
+  of one.
 - `createListDirectoryTool()` defaults to `list_directory` and returns the immediate
   entries of one directory, sorted by name, one per line. A trailing `/` marks a
   directory, a trailing `@` marks a symbolic link, and a plain name is a regular

@@ -5,7 +5,7 @@ import { defineTool, type ToolDefinition } from "../tools/definition.js";
 import { textResult } from "../tools/results.js";
 import { createPathResolver, hideResolvedPath, type ResolvedPath } from "./paths.js";
 import { compressPng } from "./png-compress.js";
-import type { GenerateImageArgs, GenerateImageToolOptions } from "./options.js";
+import type { GenerateImageArgs, GenerateImageToolOptions, GeneratedImage } from "./options.js";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-image-2.6-sunburst";
@@ -74,21 +74,35 @@ export function createGenerateImageTool(
       });
       const output = compress ? compressPng(raw) : raw;
       await writeAtomically(target, output, ctx.signal);
-      const compression = compress ? `, compressed from ${raw.length} bytes` : "";
-      return textResult(
-        `Generated a ${size} PNG image at ${fileName} (${output.length} bytes${compression}).`,
-        {
-          path: fileName,
-          model,
-          size,
-          transparent,
-          compressed: compress,
-          originalBytes: raw.length,
-          bytes: output.length,
-        },
-      );
+      const image: GeneratedImage = {
+        path: fileName,
+        prompt,
+        model,
+        size,
+        transparent,
+        compressed: compress,
+        originalBytes: raw.length,
+        bytes: output.length,
+      };
+      return options.formatResult === undefined ? imageResult(image) : options.formatResult(image, ctx);
     },
   });
+}
+
+function imageResult(image: GeneratedImage) {
+  const compression = image.compressed ? `, compressed from ${image.originalBytes} bytes` : "";
+  return textResult(
+    `Generated a ${image.size} PNG image at ${image.path} (${image.bytes} bytes${compression}).`,
+    {
+      path: image.path,
+      model: image.model,
+      size: image.size,
+      transparent: image.transparent,
+      compressed: image.compressed,
+      originalBytes: image.originalBytes,
+      bytes: image.bytes,
+    },
+  );
 }
 
 interface ImageRequest {

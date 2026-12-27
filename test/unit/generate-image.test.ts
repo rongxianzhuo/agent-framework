@@ -2,8 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Agent, executeTool } from "../../src/index.js";
-import { createGenerateImageTool, type GenerateImageArgs, type GenerateImageToolOptions } from "../../src/tools.js";
+import { Agent, executeTool, textResult } from "../../src/index.js";
+import {
+  createGenerateImageTool,
+  type GenerateImageArgs,
+  type GenerateImageToolOptions,
+  type GeneratedImage,
+} from "../../src/tools.js";
 import { fauxClient } from "../../src/faux.js";
 
 const prefix = resolve(tmpdir(), "agent-framework-image-tool-");
@@ -150,6 +155,39 @@ describe("createGenerateImageTool", () => {
       output_format: "png",
       background: "transparent",
     });
+  });
+
+  it("lets callers customize the returned tool result", async () => {
+    const captured: CapturedRequest[] = [];
+    let received: GeneratedImage | undefined;
+    const tool = createGenerateImageTool({
+      apiKey: "test-key",
+      fetch: imageFetch(captured),
+      rootDir: directory,
+      formatResult: async (image, context) => {
+        received = image;
+        expect(context).toBe(ctx);
+        return textResult(`Saved ${image.path}`, { custom: image.path, byteCount: image.bytes });
+      },
+    });
+    const result = await tool.execute({ prompt: "a custom fox", size: "512x512" }, ctx);
+    const fileName = received!.path;
+    expect(fileName).toMatch(/^[0-9a-f-]+\.png$/);
+    expect(received).toEqual({
+      path: fileName,
+      prompt: "a custom fox",
+      model: "gpt-image-2.6-sunburst",
+      size: "512x512",
+      transparent: false,
+      compressed: true,
+      originalBytes: png.length,
+      bytes: (await readFile(join(directory, fileName))).length,
+    });
+    expect(result).toEqual({
+      content: [{ type: "text", text: `Saved ${fileName}` }],
+      details: { custom: fileName, byteCount: received!.bytes },
+    });
+    expect(captured).toHaveLength(1);
   });
 
   it("uses only explicit options and never reads environment variables", async () => {

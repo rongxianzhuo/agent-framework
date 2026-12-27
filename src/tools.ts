@@ -10,6 +10,7 @@ export type {
   EditFileToolOptions,
   GenerateImageArgs,
   GenerateImageToolOptions,
+  GeneratedImage,
   ListDirectoryArgs,
   ListDirectoryToolOptions,
   ReadFileArgs,

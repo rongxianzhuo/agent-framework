@@ -1,3 +1,6 @@
+import type { ToolResult } from "../core/messages.js";
+import type { ToolContext } from "../tools/definition.js";
+
 /** Name and timeout options shared by built-in tools. */
 export interface ReadToolOptions {
   /** Override the tool's default name. */
@@ -84,6 +87,24 @@ export interface GenerateImageToolOptions extends Omit<ReadToolOptions, "rootDir
   compress?: boolean;
   /** Injected for tests or custom transports. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Customize the ToolResult returned after a successful generation. Receives
+   * the saved image metadata and context; errors thrown here become tool errors.
+   */
+  formatResult?: (image: GeneratedImage, ctx: ToolContext) => ToolResult | Promise<ToolResult>;
+}
+
+/** Metadata for a saved image, passed to GenerateImageToolOptions.formatResult. */
+export interface GeneratedImage {
+  /** Filename inside rootDir, without the directory prefix. */
+  path: string;
+  prompt: string;
+  model: string;
+  size: string;
+  transparent: boolean;
+  compressed: boolean;
+  originalBytes: number;
+  bytes: number;
 }
 
 /** One image to generate; it is saved under an automatically generated filename. */
