@@ -1,4 +1,4 @@
-/** Name and timeout options shared by built-in filesystem tools. */
+/** Name and timeout options shared by built-in tools. */
 export interface ReadToolOptions {
   /** Override the tool's default name. */
   name?: string;
@@ -59,3 +59,38 @@ export type ReadFileArgs = ReadPathArgs & (
   | { offset?: never; limit?: never }
   | { offset: number; limit: number }
 );
+
+/** OpenAI image-generation configuration for the built-in image tool. */
+export interface GenerateImageToolOptions extends Omit<ReadToolOptions, "rootDir"> {
+  /** Absolute directory where generated PNGs are saved. Required because the model does not choose a path. */
+  rootDir: string;
+  /**
+   * API key supplied by the caller. Environment variables and dotenv files are
+   * never read; generation fails when this is missing or blank.
+   */
+  apiKey?: string;
+  /** Base URL up to and including the version segment. Defaults to https://api.openai.com/v1. */
+  baseURL?: string;
+  /** Image model name. Defaults to gpt-image-2.6-sunburst. */
+  model?: string;
+  /** Default WIDTHxHEIGHT image size. Defaults to 1024x1536. */
+  size?: string;
+  /** Ask for a transparent background by default. Defaults to false. */
+  transparent?: boolean;
+  /**
+   * Re-encode the generated PNG as an indexed-color PNG. Defaults to true.
+   * Set false to save the API image byte-for-byte.
+   */
+  compress?: boolean;
+  /** Injected for tests or custom transports. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+}
+
+/** One image to generate; it is saved under an automatically generated filename. */
+export interface GenerateImageArgs {
+  prompt: string;
+  /** WIDTHxHEIGHT override for this call; omitted uses the configured default. */
+  size?: string;
+  /** Transparent-background override for this call; omitted uses the configured default. */
+  transparent?: boolean;
+}

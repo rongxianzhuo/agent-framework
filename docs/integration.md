@@ -850,10 +850,17 @@ sees a string; your UI sees structured data.
 return jsonResult({ rows: 12, took: "40ms" }); // content: pretty JSON, details: the object
 ```
 
-## Built-in file tools
+## Built-in tools
 
 ```ts
-import { createEditFileTool, createListDirectoryTool, createReadFileTool, createReadImageTool, createWriteFileTool } from "agent-framework/tools";
+import {
+  createEditFileTool,
+  createGenerateImageTool,
+  createListDirectoryTool,
+  createReadFileTool,
+  createReadImageTool,
+  createWriteFileTool,
+} from "agent-framework/tools";
 
 const agent = new Agent({
   client,
@@ -865,6 +872,7 @@ const agent = new Agent({
     createReadImageTool({ name: "inspect_image", timeoutMs: 10_000, rootDir: "/srv/workspace" }),
     createWriteFileTool({ rootDir: "/srv/workspace" }),
     createEditFileTool({ rootDir: "/srv/workspace" }),
+    createGenerateImageTool({ rootDir: "/srv/workspace" }),
   ],
 });
 ```
@@ -875,6 +883,9 @@ reader additionally supports the paired `offset` and `limit` fields. The writer 
 `ToolDefinition<WriteFileArgs>` with `{ path: string, content: string }` arguments.
 The editor returns `ToolDefinition<EditFileArgs>` with the arguments shown below, and
 the lister returns `ToolDefinition<ListDirectoryArgs>` with `{ path: string }`.
+The image generator returns `ToolDefinition<GenerateImageArgs>` with
+`{ prompt, size?, transparent? }` arguments; it chooses the filename itself and
+writes inside its required `rootDir`.
 
 - `createReadFileTool()` defaults to the name `read_file` and returns UTF-8 text
   via `textResult()`. Before decoding it rejects NUL bytes, dense non-text control
@@ -895,6 +906,21 @@ the lister returns `ToolDefinition<ListDirectoryArgs>` with `{ path: string }`.
 - `createEditFileTool()` defaults to `edit_file`. It edits an existing UTF-8 file
   by literal text replacement and returns a text confirmation with the replacement
   count. Missing files, binary content and invalid UTF-8 are rejected before writing.
+- `createGenerateImageTool()` defaults to `generate_image`. It calls the OpenAI
+  Images API and saves each PNG in the required `rootDir` under a fresh
+  `<uuid>.png` filename, writing through a temporary file and rename. The
+  directory must already exist, and the model does not supply a path. Factory
+  options configure an explicit `apiKey` (missing or blank fails at execution;
+  `.env` and process environment variables are never read), `baseURL` (default
+  `https://api.openai.com/v1`), `model` (default `gpt-image-2.6-sunburst`), default
+  `size` (`1024x1536`), default `transparent` (false), and `compress` (true). The
+  model may override `size` and `transparent` per call. By default the returned PNG is re-encoded as an
+  indexed-color PNG with at most 255 palette colors plus a reserved transparent
+  index; this trades color precision for size and supports 8-bit non-interlaced
+  input. Set `compress: false` to write the API PNG byte-for-byte. The tool returns
+  a text confirmation with the generated filename and byte counts, not an image
+  block, so pair it with a `read_image` tool rooted at the same directory when the
+  model needs to inspect the saved image.
 - `createListDirectoryTool()` defaults to `list_directory` and returns the immediate
   entries of one directory, sorted by name, one per line. A trailing `/` marks a
   directory, a trailing `@` marks a symbolic link, and a plain name is a regular
@@ -906,8 +932,8 @@ the lister returns `ToolDefinition<ListDirectoryArgs>` with `{ path: string }`.
 
 ### Absolute paths, or a rootDir
 
-Without configuration every filesystem tool requires an absolute path, including
-on Windows where drive-relative and root-only paths are rejected. There is no
+Without configuration every path-taking built-in tool requires an absolute path,
+including on Windows where drive-relative and root-only paths are rejected. There is no
 working-directory fallback, so a model that guesses a path fails instead of
 touching an unrelated file.
 

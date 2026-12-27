@@ -36,7 +36,7 @@ argument.
   option.)
 - **Explicit I/O.** The stateless loop only calls the tool and client objects you
   hand it. Agent file storage runs only with `historyFile` configured; built-in
-  file tools perform I/O only when explicitly registered and executed.
+  tools perform I/O only when explicitly registered and executed.
 - **Data in, data out.** `run` returns the full message list rather than hiding
   state internally. Hooks can explicitly replace that history. The optional
   `Agent` class retains the resulting list per instance and provides `save()`
@@ -48,7 +48,7 @@ to import a package, and only the adapters there do.
 
 ## Entry points
 
-Seven, so importing the core does not pull an adapter or built-in file tool into
+Seven, so importing the core does not pull an adapter or built-in tool into
 your process:
 
 | Import | What you get |
@@ -57,7 +57,7 @@ your process:
 | `agent-framework/openai` | The OpenAI Chat Completions adapter, plus the message mapping. Loads the `openai` SDK. |
 | `agent-framework/faux` | A scripted `LLMClient` for tests. |
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
-| `agent-framework/tools` | Optional text/image reader, text writer and editor factories. |
+| `agent-framework/tools` | Optional filesystem tools and the OpenAI PNG image generator. |
 | `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result, and `DocumentEditorNode`, whose model edits an in-memory document through read/write/edit tools. |
 | `agent-framework/followup` | `suggestFollowups`, which suggests the user's next action for an input box. |
 
@@ -264,10 +264,17 @@ import { type AnyTool } from "agent-framework";
 const tools: AnyTool[] = [read, search];
 ```
 
-## Built-in file tools
+## Built-in tools
 
 ```ts
-import { createEditFileTool, createListDirectoryTool, createReadFileTool, createReadImageTool, createWriteFileTool } from "agent-framework/tools";
+import {
+  createEditFileTool,
+  createGenerateImageTool,
+  createListDirectoryTool,
+  createReadFileTool,
+  createReadImageTool,
+  createWriteFileTool,
+} from "agent-framework/tools";
 
 const agent = new Agent({
   client,
@@ -279,11 +286,12 @@ const agent = new Agent({
     createReadImageTool({ timeoutMs: 10_000, rootDir: "/srv/workspace" }),
     createWriteFileTool({ rootDir: "/srv/workspace" }),
     createEditFileTool({ rootDir: "/srv/workspace" }),
+    createGenerateImageTool({ rootDir: "/srv/workspace" }),
   ],
 });
 ```
 
-Without `rootDir`, every file tool requires an absolute path. Set it to an absolute
+Without `rootDir`, every path-taking tool requires an absolute path. Set it to an absolute
 directory and `path` becomes relative to that directory, with results outside it
 rejected; absolute paths are still accepted when they land inside, and symbolic
 links are resolved before the boundary is checked. The directory itself is validated
@@ -310,6 +318,23 @@ replace exact literal text in an existing UTF-8 file. `replace_all` defaults to
 false: no match or multiple matching positions return an error without writing.
 Set it to true to replace all non-overlapping matches. `old_string` must be
 nonempty; an empty `new_string` deletes the matched text.
+
+`generate_image` accepts `{ prompt, size?, transparent? }` and calls the OpenAI
+Images API to generate a PNG. The factory requires `rootDir`, and each result is
+saved there under a fresh `<uuid>.png` filename; the model never chooses a
+path. The directory must already exist, and writes are atomic. The factory takes an
+explicit `apiKey` parameter (missing or blank fails at execution) and never reads
+`.env`, process environment variables or any other ambient configuration.
+`baseURL` defaults to `https://api.openai.com/v1` when omitted. It also accepts `model` (default
+`gpt-image-2.6-sunburst`), `size` (default `1024x1536`), `transparent` (default
+false), and `compress` (default true). With compression on, the returned PNG is
+re-encoded as an indexed-color PNG with at most 255 palette colors plus a reserved
+transparent entry; the trade-off is color precision, not dimensions. Set
+`compress: false` to keep the API image byte-for-byte. The compressor accepts 8-bit
+non-interlaced PNGs. The tool returns a text confirmation with the generated
+filename and byte counts, not an image block; pair it with a `read_image` tool
+rooted at the same directory when the model needs to inspect the result.
+Compression is a factory setting, not a model argument.
 
 `read_file` rejects obvious binary content and invalid UTF-8 rather than sending
 garbled text to the model. Detection uses contents, not filename extensions;
@@ -598,12 +623,12 @@ depend only on core; tools depend on core; runtime depends on core and tools;
 workflow depends on core, tools and runtime.
 Adapters depend on core and shared provider helpers; built-ins depend on core and
 tool mechanisms. `npm run invariants` checks these boundaries and prevents the
-core entry point from loading adapters, SDKs or built-in file tools.
+core entry point from loading adapters, SDKs or built-in tools.
 
 ## Status
 
 Implemented: message model, JSON Schema subset validation, tools, Agent, the loop, the
-provider contract, hooks, JSON history persistence, context compression strategies, follow-up suggestions, built-in file readers, writer and editor,
+provider contract, hooks, JSON history persistence, context compression strategies, follow-up suggestions, built-in file readers, writer and editor, a built-in PNG image generator,
 a scripted provider, a conformance suite, and the OpenAI adapter.
 
 Not implemented, on purpose: any UI, database session storage, permissions *policy* (the

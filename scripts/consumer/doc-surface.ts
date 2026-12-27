@@ -46,11 +46,14 @@ import {
 } from "agent-framework/followup";
 import {
   createEditFileTool,
+  createGenerateImageTool,
   createListDirectoryTool,
   createReadFileTool,
   createReadImageTool,
   createWriteFileTool,
   type EditFileArgs,
+  type GenerateImageArgs,
+  type GenerateImageToolOptions,
   type ListDirectoryArgs,
   type ReadFileArgs,
   type WriteFileArgs,
@@ -187,6 +190,19 @@ export const fileTools = [
   createWriteFileTool({ rootDir: "/srv/workspace" }),
   createEditFileTool({ timeoutMs: 5_000, rootDir: "/srv/workspace" }),
 ];
+
+const imageOptions: GenerateImageToolOptions = {
+  apiKey: "consumer-key",
+  baseURL: "https://api.openai.com/v1",
+  model: "gpt-image-2.6-sunburst",
+  size: "1024x1536",
+  transparent: false,
+  compress: true,
+  rootDir: "/srv/workspace",
+};
+export const generateImageTool = createGenerateImageTool(imageOptions);
+const imageArgs: GenerateImageArgs = { prompt: "a red fox" };
+export const generatedImageArgs = imageArgs;
 
 const listArgs: ListDirectoryArgs = { path: "src" };
 export const listing = listArgs;

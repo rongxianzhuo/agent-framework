@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Agent } from "agent-framework";
-import { createEditFileTool, createListDirectoryTool, createReadFileTool, createReadImageTool, createWriteFileTool } from "agent-framework/tools";
+import { createEditFileTool, createGenerateImageTool, createListDirectoryTool, createReadFileTool, createReadImageTool, createWriteFileTool } from "agent-framework/tools";
 import { fauxClient } from "agent-framework/faux";
 
 const textPath = resolve("builtin-text.txt");
@@ -56,4 +56,22 @@ await assert.rejects(editor.execute({ file_path: writePath, old_string: "old", n
 assert.equal(await readFile(writePath, "utf8"), "old old");
 await editor.execute({ file_path: writePath, old_string: "old", new_string: "new", replace_all: true }, { callId: "edit", turn: 2 });
 assert.equal(await readFile(writePath, "utf8"), "new new");
+
+let imageRequest;
+const imageTool = createGenerateImageTool({
+  apiKey: "consumer-key",
+  rootDir,
+  fetch: async (url, init) => {
+    imageRequest = { url: String(url), body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({ data: [{ b64_json: base64 }] }), { status: 200 });
+  },
+});
+const generated = await imageTool.execute({ prompt: "a dot" }, { callId: "image", turn: 1 });
+const generatedName = generated.details.path;
+const generatedBytes = await readFile(resolve(generatedName));
+assert.equal(imageRequest.url, "https://api.openai.com/v1/images/generations");
+assert.equal(imageRequest.body.prompt, "a dot");
+assert.match(generatedName, /^[0-9a-f-]+\.png$/);
+assert.equal(generatedBytes[25], 3);
+assert.match(generated.content[0].text, /Generated a 1024x1536 PNG image at [0-9a-f-]+\.png/);
 console.log("  built-in tool consumer: passed");
