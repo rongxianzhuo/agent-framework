@@ -496,3 +496,17 @@ const textNodeOptions: NodeOptions = {
   model: "test-model",
 };
 export const textNode = new Node<string>(textNodeOptions);
+
+const nodeWithTools = new Node<number>({
+  client: fauxClient({ turns: [{ text: "unused" }] }),
+  model: "test-model",
+  tools: [fileTools[0]!],
+  outputTool: {
+    name: "finish",
+    description: "Submit the final number.",
+    parameters: { value: { type: "integer" } },
+  },
+});
+nodeWithTools.registerTool(fileTools[1]!);
+export { nodeWithTools };
+void nodeWithTools.run("unused", { signal: new AbortController().signal });

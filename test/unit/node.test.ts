@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { defineTool, jsonResult } from "../../src/index.js";
 import { fauxClient } from "../../src/faux.js";
-import { Node } from "../../src/workflow/node.js";
+import { Node, type NodeOutputTool } from "../../src/workflow/node.js";
 
 interface GuessOutput {
   guess: number;
@@ -78,7 +78,7 @@ describe("Node", () => {
   it("throws when the model calls no tool", async () => {
     const client = fauxClient({ turns: [{ text: "no guess" }] });
 
-    await expect(makeNode(client).run(prompt)).rejects.toThrow("Expected one tool call, received 0.");
+    await expect(makeNode(client).run(prompt)).rejects.toThrow(      'The node finished without calling its output tool "guess_number".',    );
   });
 
   it("throws when the model calls more than one tool", async () => {
@@ -93,7 +93,9 @@ describe("Node", () => {
       ],
     });
 
-    await expect(makeNode(client).run(prompt)).rejects.toThrow("Expected one tool call, received 2.");
+    await expect(makeNode(client).run(prompt)).rejects.toThrow(
+      "Expected exactly one output tool call, received 2.",
+    );
   });
 
   it("throws the tool's own error text", async () => {
@@ -196,5 +198,136 @@ describe("Node without an output tool", () => {
     const node = new Node<string>({ client, model: "test-model" });
 
     await expect(node.run(prompt)).rejects.toThrow("model unavailable");
+  });
+});
+
+function lookupTool() {
+  return defineTool<{ value: number }>({
+    name: "lookup",
+    description: "Look up a number.",
+    parameters: {
+      type: "object",
+      properties: { value: { type: "integer" } },
+      required: ["value"],
+      additionalProperties: false,
+    },
+    execute: ({ value }) => jsonResult({ value: value + 1 }),
+  });
+}
+
+const answerTool: NodeOutputTool = {
+  name: "answer",
+  description: "Submit the final answer.",
+  parameters: { value: { type: "integer" } },
+};
+
+describe("Node ordinary tools", () => {
+  it("runs ordinary tools across multiple turns before the output tool", async () => {
+    const client = fauxClient({
+      turns: [
+        { toolCalls: [{ id: "c1", name: "lookup", args: { value: 1 } }] },
+        { toolCalls: [{ id: "c2", name: "lookup", args: { value: 2 } }] },
+        { toolCalls: [{ id: "c3", name: "answer", args: { value: 3 } }] },
+        { text: "should not be requested" },
+      ],
+    });
+    const node = new Node<number>({
+      client,
+      model: "test-model",
+      outputTool: answerTool,
+      tools: [lookupTool()],
+    });
+
+    await expect(node.run(prompt)).resolves.toBe(3);
+    expect(client.requests).toHaveLength(3);
+
+    const system = client.requests[0]?.messages[0];
+    expect(system?.role).toBe("system");
+    const systemText = system?.role === "system"
+      ? system.content.map((block) => (block.type === "text" ? block.text : "")).join("")
+      : "";
+    expect(systemText).toContain("Use the available tools as needed.");
+    expect(systemText).toContain("call the answer tool");
+  });
+
+  it("registers an ordinary tool after construction", async () => {
+    const client = fauxClient({
+      turns: [
+        { toolCalls: [{ id: "c1", name: "lookup", args: { value: 4 } }] },
+        { toolCalls: [{ id: "c2", name: "answer", args: { value: 5 } }] },
+      ],
+    });
+    const node = new Node<number>({
+      client,
+      model: "test-model",
+      outputTool: answerTool,
+    });
+
+    expect(node.registerTool(lookupTool())).toBe(node);
+    await expect(node.run(prompt)).resolves.toBe(5);
+    expect(client.requests[0]?.tools.map((tool) => tool.name)).toEqual(["lookup", "answer"]);
+  });
+
+  it("returns final text after ordinary tools when no output tool is configured", async () => {
+    const client = fauxClient({
+      turns: [
+        { toolCalls: [{ id: "c1", name: "lookup", args: { value: 1 } }] },
+        { text: "final answer" },
+      ],
+    });
+    const node = new Node<string>({
+      client,
+      model: "test-model",
+      tools: [lookupTool()],
+    });
+
+    await expect(node.run(prompt)).resolves.toBe("final answer");
+    expect(client.requests).toHaveLength(2);
+  });
+
+  it("rejects duplicate ordinary tool names", () => {
+    const node = new Node<number>({ client: fauxClient({ turns: [] }), model: "test-model" });
+    const lookup = lookupTool();
+    node.registerTool(lookup);
+
+    expect(() => node.registerTool(lookup)).toThrow('Duplicate tool name "lookup".');
+  });
+
+  it("rejects an ordinary tool with the output tool's name", async () => {
+    const client = fauxClient({ turns: [] });
+    const duplicate = defineTool<{ value: number }>({
+      name: "answer",
+      description: "Look up a number.",
+      parameters: {
+        type: "object",
+        properties: { value: { type: "integer" } },
+        required: ["value"],
+        additionalProperties: false,
+      },
+      execute: ({ value }) => jsonResult({ value }),
+    });
+    const node = new Node<number>({
+      client,
+      model: "test-model",
+      outputTool: answerTool,
+      tools: [duplicate],
+    });
+
+    await expect(node.run(prompt)).rejects.toThrow('Duplicate tool name "answer".');
+    expect(client.requests).toHaveLength(0);
+  });
+});
+
+describe("Node cancellation", () => {
+  it("rejects without calling the model when the signal is already aborted", async () => {
+    const client = fauxClient({ turns: [{ text: "unused" }] });
+    const node = new Node<string>({ client, model: "test-model" });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(node.run(prompt, { signal: controller.signal })).rejects.toThrow(
+      "The run was cancelled before the next turn.",
+    );
+    expect(client.requests).toHaveLength(0);
   });
 });

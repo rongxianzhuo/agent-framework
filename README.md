@@ -61,7 +61,7 @@ into your process:
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
 | `agent-framework/tools` | Optional filesystem tools and the OpenAI PNG image generator. |
 | `agent-framework/run-code` | The `run_code` tool and its QuickJS sandbox. The WebAssembly engine loads on first execution. |
-| `agent-framework/workflow` | `Node`, one bounded agent turn that returns a structured tool result or, without an output tool, the final reply text; and `DocumentEditorNode`, whose model edits an in-memory document through read/write/edit tools. |
+| `agent-framework/workflow` | `Node`, a tool-using workflow node that returns a structured output-tool result or, without an output tool, the final reply text; and `DocumentEditorNode`, whose model edits an in-memory document through read/write/edit tools. |
 | `agent-framework/followup` | `suggestFollowups`, which suggests the user's next action for an input box. |
 
 Requires Node 22 or later. TypeScript consumers need `@types/node`; the

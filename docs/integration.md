@@ -748,7 +748,7 @@ it against a rate limit or cost budget.
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
 | `agent-framework/run-code` | `run_code`, `createQuickJsSandbox` and the sandbox contract/types |
-| `agent-framework/workflow` | `Node` for one bounded turn that returns a structured tool result or the final reply text, and `DocumentEditorNode` for multi-turn document editing |
+| `agent-framework/workflow` | `Node` for a tool-using model task that returns structured output or the final reply text, and `DocumentEditorNode` for multi-turn document editing |
 | `agent-framework/followup` | `suggestFollowups` and its types, for input-box suggestions |
 
 The split exists so that importing the loop does not load an HTTP adapter or a code
@@ -756,10 +756,10 @@ engine. Import the subpath you actually use.
 
 ## Workflow node output tools
 
-For a `Node` that returns structured values supplied by the model, set `outputTool` to a
-declaration with `name`, `description`, and a `parameters` map. Pass the task instructions
-and input together as the `run()` prompt. The shared system prompt tells the model to
-complete the task described in that message.
+A `Node` can run a model with ordinary tools and, optionally, an output tool for
+structured results. For structured output, set `outputTool` to a declaration with
+`name`, `description`, and a `parameters` map. Pass the task instructions and input
+together as the `run()` prompt.
 
 ```js
 import { Node } from "agent-framework/workflow";
@@ -780,15 +780,44 @@ const node = new Node({
 const { team, priority } = await node.run("Triage this support ticket. My subscription renewal was charged twice.");
 ```
 
-The generated tool requires every declared field and rejects extra fields.
+Ordinary tools are registered through the `tools` option or `registerTool()`:
+
+```js
+const node = new Node({
+  client,
+  model,
+  outputTool: {
+    name: "finish",
+    description: "Submit the final answer.",
+    parameters: { answer: { type: "string" } },
+  },
+  tools: [read],
+});
+node.registerTool(search);
+
+const result = await node.run("Read the ticket, then answer it.");
+```
+
+The node has no turn limit: the model can call ordinary tools over as many turns as
+it needs before calling the output tool. Pass `{ signal }` to `run()` to cancel a
+long task; an aborted run rejects with the cancellation error and drops in-flight
+model and tool work. The output tool is terminal: when the model calls it, the node
+ends. A successful call returns its structured result; a failed call throws the
+tool's own error. If the model finishes without calling the output tool, `run()`
+throws. The generated tool requires every declared field and rejects extra fields.
 `run()` returns the value of a single field and returns an object for other field
 counts. An `outputTool` callback receives the same prompt string and can return a
 declaration or a full `defineTool(...)` definition for custom execution.
 
-`outputTool` is optional. Omit it to use the node in text mode: it sends the model no
-tools and `run()` resolves to the final assistant message's text content (thinking
-and other non-text blocks are ignored). TypeScript callers should use `Node<string>`
-in this mode:
+When ordinary tools are registered, the node's system prompt tells the model to use
+them as needed; when an output tool is also configured, it tells the model to submit
+the final result through that tool.
+
+`outputTool` is optional. Omit it to use the node in text mode: no output tool is
+added, ordinary tools remain available if registered, and `run()` resolves to the
+final assistant message's text content (thinking and other non-text blocks are
+ignored) after the model answers without calling a tool. TypeScript callers should
+use `Node<string>` in this mode:
 
 ```ts
 const node = new Node<string>({ client, model });
