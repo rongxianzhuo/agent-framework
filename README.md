@@ -24,10 +24,11 @@ These are load-bearing. A change that breaks one of them needs a written
 argument.
 
 - **The core has no dependencies.** `import ... from "agent-framework"` loads nothing
-  outside the Node standard library. One dependency exists in the package — the
-  official `openai` SDK — and it is reachable only through `agent-framework/openai`.
-  `npm install` will put it on disk either way; a core-only agent never loads it,
-  and `npm run check:package` fails if that ever changes.
+  outside the Node standard library. Two dependencies exist in the package — the
+  official `openai` SDK and `quickjs-emscripten` — reachable only through
+  `agent-framework/openai` and `agent-framework/run-code`. `npm install` puts both on
+  disk either way; a core-only agent never loads either, and `npm run check:package`
+  fails if that ever changes. QuickJS loads lazily on the first `run_code` execution.
 - **No global state.** Several instances can run in the same process. The core
   holds no singletons and discovers no configuration. An explicitly configured
   `historyFile` is resolved against the working directory and loaded by that Agent.
@@ -43,13 +44,14 @@ argument.
   to write it to an explicitly configured JSON file.
 - **Small surface.** Message types, tools, `run`, an `Agent` class, a few hooks.
 
-Provider adapters live under `src/providers/`. `src/` is the only place allowed
-to import a package, and only the adapters there do.
+Provider adapters live under `src/providers/` and the sandbox engine under
+`src/sandbox/`. `src/` is the only place allowed to import a package: the provider
+adapters and the sandbox engine do.
 
 ## Entry points
 
-Seven, so importing the core does not pull an adapter or built-in tool into
-your process:
+Eight, so importing the core does not pull an adapter, built-in tool or engine
+into your process:
 
 | Import | What you get |
 | --- | --- |
@@ -58,6 +60,7 @@ your process:
 | `agent-framework/faux` | A scripted `LLMClient` for tests. |
 | `agent-framework/conformance` | `runConformance`, for anyone writing their own adapter. |
 | `agent-framework/tools` | Optional filesystem tools and the OpenAI PNG image generator. |
+| `agent-framework/run-code` | The `run_code` tool and its QuickJS sandbox. The WebAssembly engine loads on first execution. |
 | `agent-framework/workflow` | `Node`, one bounded agent turn that returns a single tool call's result, and `DocumentEditorNode`, whose model edits an in-memory document through read/write/edit tools. |
 | `agent-framework/followup` | `suggestFollowups`, which suggests the user's next action for an input box. |
 
@@ -360,6 +363,85 @@ both omitted. Omitting both reads the whole file. Original line endings are
 preserved; an offset beyond EOF returns empty text. `maxBytes` still limits the
 entire file, even when a line range is requested.
 
+## Running JavaScript
+
+`run_code` executes a model-supplied script in a fresh QuickJS runtime. It is not
+a Node process: the sandbox has QuickJS's standard JavaScript built-ins and a
+`console`, but no ambient filesystem, network, timers, environment variables,
+`process`, `require` or `import`. Each call starts with fresh globals.
+
+```ts
+import { Agent } from "agent-framework";
+import { createQuickJsSandbox, createRunCodeTool } from "agent-framework/run-code";
+
+const agent = new Agent({
+  client,
+  model,
+  system: "You are a coding agent.",
+  tools: [createRunCodeTool({ sandbox: createQuickJsSandbox() })],
+});
+```
+
+The tool's only argument is `{ code }`, the body of an async function. `return`
+produces the result and top-level `await` works. `console.log`, `info`, `debug` and
+`dir` write stdout; `console.warn` and `error` write stderr. The return value is
+JSON-encoded, so `undefined` becomes `null` while circular values and BigInts fail
+the call. A successful result is a JSON object `{ result, stdout, stderr,
+durationMs }`. A script error, timeout, limit breach or a promise that never
+settles produces a failed tool result with an `error` field plus whatever output
+was captured.
+
+Developer limits default to 10 seconds, 128 MiB of heap, 100,000 characters of code,
+32,000 characters per output stream and 32,000 characters of JSON result. They are
+passed to the sandbox and are not model arguments:
+
+```ts
+createRunCodeTool({
+  sandbox: createQuickJsSandbox(),
+  timeoutMs: 5_000,
+  memoryLimitMb: 64,
+  maxOutputChars: 8_000,
+  maxResultChars: 8_000,
+});
+```
+
+Host functions can be exposed to scripts. They are called as globals and may be
+synchronous or asynchronous:
+
+```ts
+createQuickJsSandbox({
+  functions: {
+    lookupPrice: {
+      description: "Return the unit price in cents for a SKU.",
+      run: async (sku: string) => (sku === "A-123" ? 4_200 : null),
+    },
+  },
+});
+```
+
+Scripts call `await lookupPrice("A-123")`. Arguments and results cross as JSON, so
+they must be JSON-compatible; a thrown or rejected host error becomes a script
+error. Each function is an explicit capability: the sandbox can do whatever that
+function does, and still has no ambient Node APIs. Register only functions that
+validate their input and return data the model may see. Host function calls are not
+separate agent tool calls: `onToolCall` and tool overrides see only `run_code`, so
+one approval of `run_code` covers every function its sandbox exposes. Give each
+function a description; the sandbox's `describe()` text is appended to the
+`run_code` tool description so the model knows it exists. A synchronous host function
+cannot be interrupted while it blocks, and a timeout or cancellation stops the
+sandbox waiting for an async function but cannot force that function's own work to
+stop.
+
+`createRunCodeTool` accepts any `CodeSandbox` implementation. The shipped
+`createQuickJsSandbox` runs QuickJS compiled to WebAssembly; the engine loads on
+the first execution, not when `agent-framework/run-code` is imported. The sandbox's
+contract is the isolation boundary, so it has its own entry point rather than
+living in `agent-framework/tools`. A custom sandbox must run each script in a fresh
+isolated context, expose no ambient host capabilities, enforce the supplied limits
+and return JSON-compatible data. Capabilities it deliberately exposes must be
+described by its optional `describe()` method, which the tool appends to its
+description.
+
 ## Image inputs
 
 Use a vision-capable model and pass text and images as user content blocks:
@@ -594,14 +676,16 @@ including one you write yourself — and returns pass/fail data.
 - **`docs/integration.md`** — the guide: tools, hooks, errors, writing an adapter,
   and the things that surprise people.
 - **`examples/index.mjs`** — a multi-turn chat bot with `list_directory`, `read_file`,
-  `read_image`, `write_file` and `edit_file` tools. Its file tools are rooted at the
+  `read_image`, `write_file`, `edit_file` and `run_code` tools. Its file tools are rooted at the
   directory you start it from, so give a path relative to it, for a text file or a
-  PNG/JPEG/GIF/WebP image. Configure a vision-capable endpoint/model for image understanding;
-  the default endpoint is DeepSeek. It prints tool
-  activity and the model's reasoning above each answer, which is
-  what `thinking_delta` events are for. `Agent` carries the transcript between
-  turns; terminal input and rendering stay in the example. Needs
-  `OPENAI_API_KEY`, then `npm run example`.
+  PNG/JPEG/GIF/WebP image. `run_code` runs self-contained JavaScript in a QuickJS
+  sandbox with no filesystem, network or npm access; the example also registers one
+  async host function, `delayedSum`, to exercise host calls. Configure a vision-capable
+  endpoint/model for image understanding; the default endpoint is DeepSeek. It prints
+  tool activity and the model's reasoning above each answer, which is what
+  `thinking_delta` events are for. `Agent` carries the transcript between turns;
+  terminal input and rendering stay in the example. Needs `OPENAI_API_KEY`, then
+  `npm run example`.
   Completed conversations are saved to `examples/history.json` and restored on
   restart. Stop the example and delete that file to start a new conversation.
 - **`examples/ticket-triage.mjs`** — a single-node workflow that returns a
@@ -615,24 +699,26 @@ including one you write yourself — and returns pass/fail data.
 - `src/core/` — messages, model client contracts, schema types, errors and usage.
 - `src/runtime/` — Agent, the run loop, events, hooks, transcript validation and follow-up suggestions.
 - `src/tools/` — tool definitions, registry, execution, results and schema validation.
-- `src/builtins/` — optional filesystem tool implementations and shared path checks.
+- `src/builtins/` — optional filesystem tool implementations, shared path checks and the `run_code` tool.
+- `src/sandbox/` — the sandbox contract and the QuickJS engine adapter.
 - `src/providers/` — concrete adapters and dependency-free shared stream assembly.
 - `src/workflow/` — the `Node` primitive used to build agent workflows.
 - `src/testing/` — the adapter conformance suite.
 
-Root entry files (`index.ts`, `openai.ts`, `faux.ts`, `conformance.ts`, `tools.ts`, `workflow.ts`, `followup.ts`) define the
+Root entry files (`index.ts`, `openai.ts`, `faux.ts`, `conformance.ts`, `tools.ts`, `run-code.ts`, `workflow.ts`, `followup.ts`) define the
 public exports. Internal modules import their dependencies directly. Core modules
 depend only on core; tools depend on core; runtime depends on core and tools;
 workflow depends on core, tools and runtime.
-Adapters depend on core and shared provider helpers; built-ins depend on core and
-tool mechanisms. `npm run invariants` checks these boundaries and prevents the
-core entry point from loading adapters, SDKs or built-in tools.
+Adapters depend on core and shared provider helpers; built-ins depend on core, tool
+mechanisms and sandbox types; the sandbox depends only on QuickJS. `npm run
+invariants` checks these boundaries and prevents the core entry point from loading
+adapters, SDKs, built-in tools or the sandbox.
 
 ## Status
 
 Implemented: message model, JSON Schema subset validation, tools, Agent, the loop, the
 provider contract, hooks, JSON history persistence, context compression strategies, follow-up suggestions, built-in file readers, writer and editor, a built-in PNG image generator,
-a scripted provider, a conformance suite, and the OpenAI adapter.
+a QuickJS-backed `run_code` sandbox, a scripted provider, a conformance suite, and the OpenAI adapter.
 
 Not implemented, on purpose: any UI, database session storage, permissions *policy* (the
 hook is the mechanism; deciding who may delete what is the caller's), retries

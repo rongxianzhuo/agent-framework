@@ -5,14 +5,17 @@ who has a project and wants a model loop in it, not for someone who wants to
 understand this repository.
 
 If you would rather read code than prose, `examples/index.mjs` is a
-multi-turn chat bot with local reading, writing and editing tools in one file, and its loop is the
-shape every embedding agent starts from. It targets DeepSeek's endpoint and needs
-`OPENAI_API_KEY`. Run `npm run example`, then ask it to read a text file by its
-path relative to the directory you started it from. For images, configure a
-vision-capable endpoint/model and ask it to inspect a PNG, JPEG, GIF or WebP file the
-same way. `write_file` can create or overwrite text files. Its file tools are rooted
-at that directory, so paths outside it are rejected; the system prompt does not
-include the working directory, so the model sees only the paths you give it.
+multi-turn chat bot with local reading, writing, editing and `run_code` tools in one
+file, and its loop is the shape every embedding agent starts from. It targets
+DeepSeek's endpoint and needs `OPENAI_API_KEY`. Run `npm run example`, then ask it
+to read a text file by its path relative to the directory you started it from. For
+images, configure a vision-capable endpoint/model and ask it to inspect a PNG, JPEG,
+GIF or WebP file the same way. Ask it to run a JavaScript calculation to exercise
+`run_code`; the sandbox has no filesystem, network or npm access, so scripts must be
+self-contained. The example also registers an async host function, `delayedSum`, to
+test host calls. `write_file` can create or overwrite text files. Its file tools are
+rooted at that directory, so paths outside it are rejected; the system prompt does
+not include the working directory, so the model sees only the paths you give it.
 
 The example saves completed conversations to `examples/history.json` and reloads
 them on restart. Try telling it your name, exit with `/exit`, run it again, then
@@ -32,12 +35,13 @@ do, how much history fits, which calls need approval, where the transcript is
 stored, what the user sees. Agent offers optional JSON history storage; the library has no UI, no database storage, no
 configuration files and no global state.
 
-It has one dependency: the official `openai` SDK, used by `agent-framework/openai` and
-nowhere else. Importing `agent-framework` alone does not load it, so an agent that only
-wants the loop pays nothing at runtime — though `npm install` puts the SDK on disk
-regardless, because npm has no per-entry-point dependencies. If that matters to
-you, it is the price of not maintaining an SSE framer and a protocol mapping by
-hand.
+It has two dependencies. The official `openai` SDK is used by `agent-framework/openai`;
+`quickjs-emscripten` is used by `agent-framework/run-code`. Importing `agent-framework`
+alone does not load either, so an agent that only wants the loop pays nothing at
+runtime — though `npm install` puts both on disk regardless, because npm has no
+per-entry-point dependencies. QuickJS's WebAssembly engine loads lazily on the first
+`run_code` execution, not when its entry point is imported. If that matters to you,
+the SDK is the price of not maintaining an SSE framer and a protocol mapping by hand.
 
 ## Install and run
 
@@ -734,7 +738,7 @@ any other input; the framework never inserts the suggested text into the
 transcript itself. `usage` covers the suggestion request alone, so you can count
 it against a rate limit or cost budget.
 
-## Seven entry points
+## Eight entry points
 
 | Import | Contents |
 | --- | --- |
@@ -743,11 +747,12 @@ it against a rate limit or cost budget.
 | `agent-framework/faux` | A scripted client for tests |
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
+| `agent-framework/run-code` | `run_code`, `createQuickJsSandbox` and the sandbox contract/types |
 | `agent-framework/workflow` | `Node` for one bounded output-tool turn, and `DocumentEditorNode` for multi-turn document editing |
 | `agent-framework/followup` | `suggestFollowups` and its types, for input-box suggestions |
 
-The split exists so that importing the loop does not load an HTTP adapter. Import
-the subpath you actually use.
+The split exists so that importing the loop does not load an HTTP adapter or a code
+engine. Import the subpath you actually use.
 
 ## Workflow node output tools
 
@@ -1042,6 +1047,152 @@ in `onToolCall`. The tools are never automatically registered and are not export
 from the core entry point. Importing `agent-framework` does not load their modules.
 
 The single example uses these factories; it does not reimplement filesystem tools.
+
+## Running JavaScript
+
+`run_code` lives behind `agent-framework/run-code` so the loop, the file tools and
+the OpenAI adapter never load a code engine. The entry exports the tool, the
+QuickJS-backed sandbox and the sandbox contract types:
+
+```ts
+import { Agent } from "agent-framework";
+import { createQuickJsSandbox, createRunCodeTool } from "agent-framework/run-code";
+
+const agent = new Agent({
+  client,
+  model,
+  system: "You are a coding agent.",
+  tools: [createRunCodeTool({ sandbox: createQuickJsSandbox() })],
+});
+```
+
+The model sees one argument, `code`, described as the body of an async function.
+`return` yields the result; top-level `await` works. `console.log`, `info`, `debug`
+and `dir` write stdout, and `console.warn` and `error` write stderr. The result is
+JSON-encoded, so `undefined` becomes `null`; circular values and BigInts fail. A
+successful tool result's text is JSON:
+
+```json
+{
+  "result": { "total": 3 },
+  "stdout": "hello\n",
+  "stderr": "",
+  "durationMs": 7
+}
+```
+
+A thrown error, a rejected promise, a timeout, a limit breach or a promise that
+never settles becomes a failed tool result. Its text is JSON with an `error` field
+and the output captured before the failure; error messages include the
+script's line numbers where the engine supplies them.
+
+The sandbox has QuickJS's standard JavaScript built-ins and `console`, but no ambient
+`process`, `require`, `import`, `fetch`, timers or environment. Each call gets a new
+QuickJS runtime and context, so globals do not persist. It is an embedded interpreter,
+not Node: the script itself has no npm packages, Node APIs or browser APIs. Only host
+functions you explicitly register can reach the host. Importing
+`agent-framework/run-code` does not load WebAssembly; the engine initializes on the
+first execution and its WebAssembly module is shared across calls, while every call
+gets its own isolated runtime. QuickJS guest code executes synchronously on the host
+thread: a CPU-bound loop blocks other work until it finishes or the timeout
+interrupts it. Async host functions are awaited, so a run can wait without occupying
+the thread, and parallel tool calls can overlap while they wait. If the embedding
+agent must stay responsive to long CPU-bound scripts, implement a worker- or
+process-backed `CodeSandbox`.
+
+Developer configuration owns the limits. `createRunCodeTool` accepts these options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `timeoutMs` | 10000 | Wall-clock execution limit |
+| `memoryLimitMb` | 128 | Heap limit in MiB |
+| `maxCodeChars` | 100000 | Maximum script length; also in the schema |
+| `maxOutputChars` | 32000 | Maximum characters per output stream |
+| `maxResultChars` | 32000 | Maximum characters of the JSON result |
+
+They are not exposed as model arguments. The success payload is also returned as
+`details`. A script that neither returns nor prints completes with `result: null`
+and empty streams.
+
+### Host functions
+
+The QuickJS sandbox can expose host functions. Register them on the sandbox when it
+is created; scripts see them as globals:
+
+```ts
+const sandbox = createQuickJsSandbox({
+  functions: {
+    lookupPrice: {
+      description: "Return the unit price in cents for a SKU.",
+      run: async (sku: string) => (sku === "A-123" ? 4_200 : null),
+    },
+    now: () => Date.now(),
+  },
+});
+```
+
+Register a plain function or `{ description, run }`. `run` can return a Promise;
+scripts await it exactly like any other Promise:
+
+```js
+const price = await lookupPrice("A-123");
+```
+
+Arguments and results cross as JSON, so they must be JSON-compatible: BigInt and
+circular values throw, and `undefined` or functions are not preserved. A
+synchronous throw becomes a script exception; a rejected Promise rejects the
+awaited script promise. A host promise the script does not await is detached: the
+run may return before it settles, and the function's work can continue in the host.
+Host functions are capabilities: the script can do whatever the function's closure
+can do. Validate arguments inside the function and return only data the model may
+see. Host function calls are not agent tool calls: the existing `onToolCall` hook,
+tool overrides and a run's single approval see only `run_code`. If you need approval
+per host function, enforce it inside the function or expose a separate agent tool
+instead. A blocking synchronous host function cannot be interrupted by the sandbox
+timeout. A timeout or cancellation stops waiting for a pending host promise but
+cannot force the host function's own work to stop, and the sandbox does not pass its
+cancellation signal to the function.
+
+The sandbox has no ambient Node APIs; only the functions you register are reachable.
+Function names must be valid, non-reserved JavaScript identifiers and must not start
+with `__agentFramework`; the bridge that routes calls is hidden before user code
+runs. Function state lives in the host closure and is shared by calls to the sandbox.
+The sandbox's `describe()` method lists the available functions; `createRunCodeTool`
+appends that text to the tool description, so include a `description` for each
+function the model should know about.
+
+`createRunCodeTool` accepts any `CodeSandbox`; the tool never chooses an execution
+engine itself. To use another engine, implement:
+
+```ts
+interface CodeSandbox {
+  run(code: string, options: {
+    timeoutMs: number;
+    memoryLimitMb: number;
+    maxOutputChars: number;
+    maxResultChars: number;
+    signal?: AbortSignal;
+  }): Promise<{
+    result?: unknown;
+    stdout: string;
+    stderr: string;
+    error?: string;
+    durationMs: number;
+  }>;
+  describe?(): string;
+}
+```
+
+Every implementation must run each script in a fresh isolated context with no
+ambient host capabilities, enforce the limits even against code that catches its
+own errors, and return only JSON-compatible data. A sandbox that deliberately
+exposes capabilities must describe them through `describe()` so the tool can tell
+the model what is available. The `result` field, when present, is the script's value
+after a JSON round trip; `error` reports a script failure. A sandbox that cannot
+run may throw, which the existing tool executor reports as a tool failure. The
+QuickJS adapter enforces the limits inside its runtime with an interrupt handler, a
+memory cap, and bounded output and result collection, and it runs synchronous host
+functions and awaits asynchronous ones registered on the sandbox.
 
 ## Tools
 
@@ -1667,10 +1818,19 @@ Other knobs: `delayMs` and `chunkDelayMs` per turn (to test timeouts and aborts)
 - **`details` is not sent to the model.** It is for you. Nothing in it reaches the
   provider, so it is a safe place for structured data, but it is also not a place
   the model can read.
-- **The SDK is installed even if you never touch it.** Installing the package
-  also puts `openai` (~35 MB) in `node_modules`. Nothing loads it unless you import
-  `agent-framework/openai`, but the disk cost is real. If you are embedding only the
-  loop and care about install size, that is the trade to weigh.
+- **`run_code` guest code blocks the event loop while it runs.** QuickJS executes
+  guest JavaScript synchronously on the host thread, so a CPU-bound loop delays other
+  work until the timeout interrupts it. Host functions may be asynchronous and the
+  sandbox awaits them without blocking, so parallel runs can overlap while they wait.
+  A synchronous host function that blocks cannot be interrupted by the timeout. For
+  CPU-heavy untrusted code or process-level isolation, use a worker- or process-backed
+  `CodeSandbox`.
+- **Both optional dependencies are installed even if you never touch them.**
+  Installing the package also puts `openai` (~35 MB) and the QuickJS packages
+  (~10 MB) in `node_modules`. Nothing loads them unless you import
+  `agent-framework/openai` or `agent-framework/run-code`, and the QuickJS engine
+  still waits for the first execution. The disk cost is real; if you are embedding
+  only the loop and care about install size, that is the trade to weigh.
 - **`maxTurns` off by default cuts both ways.** A loop that never terminates will
   not terminate. Watch `turns` in logs and set a ceiling where a run can be long.
 

@@ -59,6 +59,19 @@ import {
   type ReadFileArgs,
   type WriteFileArgs,
 } from "agent-framework/tools";
+import {
+  createRunCodeTool,
+  createQuickJsSandbox,
+  type CodeSandbox,
+  type CodeSandboxResult,
+  type CodeSandboxRunOptions,
+  type QuickJsHostFunction,
+  type QuickJsHostFunctionDefinition,
+  type QuickJsHostFunctions,
+  type QuickJsSandboxOptions,
+  type RunCodeArgs,
+  type RunCodeToolOptions,
+} from "agent-framework/run-code";
 
 // --- Agent: the options and methods the guide documents ---------------------
 
@@ -439,3 +452,38 @@ export async function useFollowup(): Promise<void> {
   });
   console.log(suggestion.suggestion);
 }
+
+// --- run_code --------------------------------------------------------------
+
+const runCodeOptions: RunCodeToolOptions = {
+  sandbox: createQuickJsSandbox(),
+  timeoutMs: 5_000,
+  memoryLimitMb: 128,
+  maxCodeChars: 100_000,
+  maxOutputChars: 32_000,
+  maxResultChars: 32_000,
+};
+export const runCodeTool = createRunCodeTool(runCodeOptions);
+const runCodeArgs: RunCodeArgs = { code: "return 1;" };
+export const runCodeArgument = runCodeArgs;
+
+const lookupPrice: QuickJsHostFunctionDefinition = {
+  description: "Return the unit price in cents for a SKU.",
+  run: async (sku: string) => (sku === "A-123" ? 4_200 : null),
+};
+const echo: QuickJsHostFunction = (value: string) => value;
+const hostFunctions: QuickJsHostFunctions = { lookupPrice, echo };
+const sandboxOptions: QuickJsSandboxOptions = { functions: hostFunctions };
+export const asyncRunCodeTool = createRunCodeTool({
+  sandbox: createQuickJsSandbox(sandboxOptions),
+});
+
+export const customSandbox: CodeSandbox = {
+  run: async (code: string, options: CodeSandboxRunOptions): Promise<CodeSandboxResult> => ({
+    result: code.length,
+    stdout: "",
+    stderr: "",
+    durationMs: options.timeoutMs,
+  }),
+  describe: () => "Custom capabilities: none.",
+};

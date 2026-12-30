@@ -103,6 +103,8 @@ step("inspecting the tarball contents", () => {
     "package/dist/workflow.d.ts",
     "package/dist/tools.js",
     "package/dist/tools.d.ts",
+    "package/dist/run-code.js",
+    "package/dist/run-code.d.ts",
   ];
   for (const file of required) {
     if (!listing.includes(file)) failures.push(`the tarball is missing ${file}`);
@@ -143,7 +145,7 @@ step("installing into a fresh project", () => {
 const fixtures = join(root, "scripts/consumer");
 cpSync(fixtures, consumer, { recursive: true });
 
-for (const script of ["use-core.mjs", "use-history.mjs", "use-openai.mjs", "use-tools.mjs", "use-workflow.mjs", "use-followup.mjs", "third-party-adapter.mjs"]) {
+for (const script of ["use-core.mjs", "use-history.mjs", "use-openai.mjs", "use-tools.mjs", "use-workflow.mjs", "use-followup.mjs", "use-run-code.mjs", "third-party-adapter.mjs"]) {
   step(`running ${script}`, () => {
     const output = shell(process.execPath, [join(consumer, script)], { cwd: consumer });
     // The fixtures print their own progress lines; surface them.
@@ -215,7 +217,7 @@ step("checking that the core entry point loads no adapter, SDK or built-in tools
   //
   // The SDK is part of this check rather than a separate one because it is the
   // interesting case: `npm install` puts `openai` on disk no matter what, so
-  // "the core has no dependency" is no longer true. "The core does not load it"
+  // "the core has no dependency" is no longer true. "The core does not load them"
   // still is, and that is what an embedding agent actually pays for at startup.
   const dist = join(consumer, "node_modules/agent-framework/dist");
   const poisoned = [
@@ -223,6 +225,9 @@ step("checking that the core entry point loads no adapter, SDK or built-in tools
     join(dist, "providers/openai/index.js"),
     join(dist, "providers/faux/index.js"),
     join(dist, "tools.js"),
+    join(dist, "run-code.js"),
+    join(dist, "builtins/run-code.js"),
+    join(dist, "sandbox/quickjs.js"),
     join(dist, "builtins/read-file.js"),
     join(dist, "builtins/read-image.js"),
     join(dist, "builtins/write-file.js"),

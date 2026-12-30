@@ -38,6 +38,10 @@
       "types": "./dist/tools.d.ts",
       "import": "./dist/tools.js"
     },
+    "./run-code": {
+      "types": "./dist/run-code.d.ts",
+      "import": "./dist/run-code.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -66,7 +70,8 @@
     "check:all": "npm run check && npm run check:package"
   },
   "dependencies": {
-    "openai": "^7.56.0"
+    "openai": "^7.56.0",
+    "quickjs-emscripten": "^0.32.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

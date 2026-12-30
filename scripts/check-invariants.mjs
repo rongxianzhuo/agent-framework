@@ -6,8 +6,9 @@
  * reading a diff. Each one turns into a failing check here, so the repository
  * rots loudly instead of quietly.
  *
- *   1. The only runtime dependency is the `openai` SDK, used by one adapter.
- *   2. Only concrete provider adapters may import external packages.
+ *   1. The only runtime dependencies are the `openai` SDK and `quickjs-emscripten`,
+ *      each used by exactly one optional module.
+ *   2. Only concrete provider adapters and the sandbox engine may import external packages.
  *   3. Modules respect the core, tools, runtime, workflow, builtins and provider boundaries.
  *   4. Every entry point lists its exports explicitly; no `export *`.
  *   5. No credential is committed.
@@ -36,15 +37,12 @@ function walk(dir) {
 
 const srcFiles = walk(join(root, "src"));
 
-// 1. Exactly one runtime dependency, and it is the vendor SDK.
-//
-// The rule used to be "zero". It became "one, the official OpenAI SDK" when the
-// adapter moved onto `openai`: writing the SSE framer by hand was a maintenance
-// burden and a source of protocol drift. The property that actually mattered —
-// that importing the core does not load a vendor library — is checked separately
-// and transitively below, which is a stronger statement than counting
-// dependencies.
-const ALLOWED_DEPENDENCIES = new Set(["openai"]);
+// 1. Only the two known runtime dependencies: the vendor SDK for the provider
+// adapter and QuickJS for the run_code sandbox. Each is reachable through one
+// optional entry point. The property that actually matters — that importing the
+// core does not load either library — is checked separately and transitively
+// below, which is a stronger statement than counting dependencies.
+const ALLOWED_DEPENDENCIES = new Set(["openai", "quickjs-emscripten"]);
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const deps = Object.keys(pkg.dependencies ?? {});
 for (const dep of deps) {
@@ -60,7 +58,8 @@ const allowedLayers = {
   tools: new Set(["core", "tools"]),
   runtime: new Set(["core", "tools", "runtime"]),
   workflow: new Set(["core", "tools", "runtime", "workflow"]),
-  builtins: new Set(["core", "tools", "builtins"]),
+  builtins: new Set(["core", "tools", "builtins", "sandbox"]),
+  sandbox: new Set(["sandbox"]),
   "providers/shared": new Set(["core", "providers/shared"]),
 };
 
@@ -74,6 +73,7 @@ for (const file of srcFiles) {
   const source = readFileSync(file, "utf8");
   const layer = layerOf(rel);
   const isAdapter = rel.startsWith("src/providers/") && layer !== "providers/shared";
+  const isSandbox = layer === "sandbox";
   const allowed = allowedLayers[layer] ??
     (isAdapter ? new Set(["core", "providers/shared", layer]) : undefined);
 
@@ -88,11 +88,17 @@ for (const file of srcFiles) {
       continue;
     }
     // Shared provider helpers are dependency-free and may be exported by the
-    // core entry point. Only concrete adapters may load an external SDK.
-    if (!isAdapter) {
-      failures.push(`${rel} imports a bare module ("${spec}"); only concrete provider adapters may do that`);
-    } else if (!ALLOWED_DEPENDENCIES.has(spec.split("/")[0])) {
-      failures.push(`${rel} imports "${spec}", which is neither a Node builtin nor the allowed SDK`);
+    // core entry point. Only concrete adapters and the sandbox engine may load
+    // an external package, and the sandbox engine may load only QuickJS.
+    const packageName = spec.split("/")[0];
+    if (isSandbox) {
+      if (packageName !== "quickjs-emscripten") {
+        failures.push(`${rel} imports "${spec}"; the sandbox may only import quickjs-emscripten`);
+      }
+    } else if (!isAdapter) {
+      failures.push(`${rel} imports a bare module ("${spec}"); only concrete provider adapters and the sandbox may do that`);
+    } else if (!ALLOWED_DEPENDENCIES.has(packageName)) {
+      failures.push(`${rel} imports "${spec}", which is neither a Node builtin nor an allowed SDK`);
     }
   }
 }
@@ -100,7 +106,7 @@ for (const file of srcFiles) {
 // 4. Explicit exports only, in every entry point. Comments are stripped first so
 // that prose about the rule (this file's own README text, for instance) does not
 // trip the check.
-const ENTRY_POINTS = ["index", "openai", "faux", "conformance", "tools", "workflow", "followup"];
+const ENTRY_POINTS = ["index", "openai", "faux", "conformance", "tools", "workflow", "followup", "run-code"];
 
 for (const name of ENTRY_POINTS) {
   const path = join(root, "src", `${name}.ts`);
@@ -126,6 +132,7 @@ const CORE_FORBIDDEN = [
   /^src\/providers\/(?!shared\/)/,
   /^src\/testing\//,
   /^src\/builtins\//,
+  /^src\/sandbox\//,
   /^src\/workflow\//,
   /^src\/tools\.ts$/,
 ];

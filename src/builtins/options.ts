@@ -1,4 +1,5 @@
 import type { ToolResult } from "../core/messages.js";
+import type { CodeSandbox } from "../sandbox/types.js";
 import type { ToolContext } from "../tools/definition.js";
 
 /** Name and timeout options shared by built-in tools. */
@@ -114,4 +115,27 @@ export interface GenerateImageArgs {
   size?: string;
   /** Transparent-background override for this call; omitted uses the configured default. */
   transparent?: boolean;
+}
+
+/** The run_code tool's configuration, controlled by the developer rather than the model. */
+export interface RunCodeToolOptions {
+  /** Override the tool's default name. */
+  name?: string;
+  /** Engine that runs each script. Required: the tool never chooses ambient execution. */
+  sandbox: CodeSandbox;
+  /** Wall-clock limit for one execution. Defaults to 10000 ms. */
+  timeoutMs?: number;
+  /** Heap limit for the sandbox, in MiB. Defaults to 128. */
+  memoryLimitMb?: number;
+  /** Maximum script length in characters. Defaults to 100000. */
+  maxCodeChars?: number;
+  /** Maximum characters of stdout, and separately of stderr. Defaults to 32000. */
+  maxOutputChars?: number;
+  /** Maximum characters of the JSON-encoded return value. Defaults to 32000. */
+  maxResultChars?: number;
+}
+
+/** One JavaScript function body to run in the sandbox. */
+export interface RunCodeArgs {
+  code: string;
 }
