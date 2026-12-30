@@ -18,22 +18,40 @@ export interface NodeOutputTool {
 export interface NodeOptions {
   client: LLMClient;
   model: string;
-  outputTool: NodeOutputTool | ((prompt: string) => AnyTool | NodeOutputTool);
+  /**
+   * Tool whose validated arguments become the node's output. Omit it to return
+   * the model's final reply text instead; in that mode use `Node<string>`.
+   */
+  outputTool?: NodeOutputTool | ((prompt: string) => AnyTool | NodeOutputTool);
 }
 
+/**
+ * One bounded model turn. With `outputTool`, `run` returns the tool result's
+ * details; without it, `run` returns the final assistant text. Text mode should
+ * be typed `Node<string>`.
+ */
 export class Node<O> {
   readonly #client: LLMClient;
   readonly #model: string;
-  readonly #outputTool: (prompt: string) => AnyTool | NodeOutputTool;
+  readonly #outputTool: ((prompt: string) => AnyTool | NodeOutputTool) | undefined;
 
   constructor(options: NodeOptions) {
     this.#client = options.client;
     this.#model = options.model;
     const { outputTool } = options;
-    this.#outputTool = typeof outputTool === "function" ? outputTool : () => outputTool;
+    this.#outputTool = outputTool === undefined
+      ? undefined
+      : typeof outputTool === "function"
+        ? outputTool
+        : () => outputTool;
   }
 
   async run(prompt: string): Promise<O> {
+    const outputTool = this.#outputTool?.(prompt);
+    if (this.#outputTool !== undefined && outputTool === undefined) {
+      throw new Error("The outputTool callback returned no tool.");
+    }
+
     const result = await run({
       client: this.#client,
       model: this.#model,
@@ -41,11 +59,19 @@ export class Node<O> {
         { role: "system", content: [{ type: "text", text: SYSTEM_PROMPT }] },
         { role: "user", content: [{ type: "text", text: prompt }] },
       ],
-      tools: [resolveTool(this.#outputTool(prompt))],
+      tools: outputTool === undefined ? [] : [resolveTool(outputTool)],
       maxTurns: 1,
     });
 
     if (result.error !== undefined) throw new Error(result.error.message);
+
+    if (this.#outputTool === undefined) {
+      const reply = result.messages.at(-1);
+      if (reply?.role !== "assistant") {
+        throw new Error("The node finished without a final assistant reply.");
+      }
+      return reply.content.map((block) => (block.type === "text" ? block.text : "")).join("") as O;
+    }
 
     const toolResults = result.messages.filter((message) => message.role === "toolResult");
     if (toolResults.length !== 1) {

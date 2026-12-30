@@ -36,6 +36,7 @@ import {
   type AnyTool,
 } from "agent-framework";
 import { openaiClient } from "agent-framework/openai";
+import { Node, type NodeOptions } from "agent-framework/workflow";
 import { fauxClient } from "agent-framework/faux";
 import { runConformance, formatResults, allPassed } from "agent-framework/conformance";
 import {
@@ -487,3 +488,11 @@ export const customSandbox: CodeSandbox = {
   }),
   describe: () => "Custom capabilities: none.",
 };
+
+// --- Workflow Node ----------------------------------------------------------
+
+const textNodeOptions: NodeOptions = {
+  client: fauxClient({ turns: [{ text: "hello" }] }),
+  model: "test-model",
+};
+export const textNode = new Node<string>(textNodeOptions);

@@ -173,3 +173,28 @@ describe("Node output tools", () => {
     await expect(node.run(prompt)).rejects.toThrow(error);
   });
 });
+
+describe("Node without an output tool", () => {
+  it("returns the final assistant text and sends no tools", async () => {
+    const client = fauxClient({ turns: [{ text: "plain text reply" }] });
+    const node = new Node<string>({ client, model: "test-model" });
+
+    await expect(node.run(prompt)).resolves.toBe("plain text reply");
+    expect(client.requests).toHaveLength(1);
+    expect(client.requests[0]?.tools).toEqual([]);
+  });
+
+  it("returns only text blocks, not thinking blocks", async () => {
+    const client = fauxClient({ turns: [{ thinking: "hidden reasoning", text: "visible answer" }] });
+    const node = new Node<string>({ client, model: "test-model" });
+
+    await expect(node.run(prompt)).resolves.toBe("visible answer");
+  });
+
+  it("throws the run error in text mode", async () => {
+    const client = fauxClient({ turns: [{ error: { kind: "provider", message: "model unavailable" } }] });
+    const node = new Node<string>({ client, model: "test-model" });
+
+    await expect(node.run(prompt)).rejects.toThrow("model unavailable");
+  });
+});

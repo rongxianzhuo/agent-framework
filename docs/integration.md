@@ -748,7 +748,7 @@ it against a rate limit or cost budget.
 | `agent-framework/conformance` | `runConformance`, for people writing adapters |
 | `agent-framework/tools` | Optional file tool factories and their option/argument types |
 | `agent-framework/run-code` | `run_code`, `createQuickJsSandbox` and the sandbox contract/types |
-| `agent-framework/workflow` | `Node` for one bounded output-tool turn, and `DocumentEditorNode` for multi-turn document editing |
+| `agent-framework/workflow` | `Node` for one bounded turn that returns a structured tool result or the final reply text, and `DocumentEditorNode` for multi-turn document editing |
 | `agent-framework/followup` | `suggestFollowups` and its types, for input-box suggestions |
 
 The split exists so that importing the loop does not load an HTTP adapter or a code
@@ -756,10 +756,10 @@ engine. Import the subpath you actually use.
 
 ## Workflow node output tools
 
-For a `Node` that returns values supplied by the model, set `outputTool` to a declaration
-with `name`, `description`, and a `parameters` map. Pass the task instructions and
-input together as the `run()` prompt. The shared system prompt tells the model
-to complete the task described in that message.
+For a `Node` that returns structured values supplied by the model, set `outputTool` to a
+declaration with `name`, `description`, and a `parameters` map. Pass the task instructions
+and input together as the `run()` prompt. The shared system prompt tells the model to
+complete the task described in that message.
 
 ```js
 import { Node } from "agent-framework/workflow";
@@ -784,6 +784,16 @@ The generated tool requires every declared field and rejects extra fields.
 `run()` returns the value of a single field and returns an object for other field
 counts. An `outputTool` callback receives the same prompt string and can return a
 declaration or a full `defineTool(...)` definition for custom execution.
+
+`outputTool` is optional. Omit it to use the node in text mode: it sends the model no
+tools and `run()` resolves to the final assistant message's text content (thinking
+and other non-text blocks are ignored). TypeScript callers should use `Node<string>`
+in this mode:
+
+```ts
+const node = new Node<string>({ client, model });
+const answer = await node.run("Summarise this ticket.");
+```
 
 ## Document editing node
 
