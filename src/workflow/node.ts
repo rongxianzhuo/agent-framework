@@ -5,7 +5,7 @@ import { defineTool, type AnyTool } from "../tools/definition.js";
 import { jsonResult } from "../tools/results.js";
 import { run } from "../runtime/run.js";
 
-const SYSTEM_PROMPT = "Complete the task described in the user message.";
+const DEFAULT_SYSTEM_PROMPT = "Complete the task described in the user message.";
 const OUTPUT_STOP_REPLY = "The output tool call has been recorded.";
 
 /** A terminal tool whose validated arguments supply the node's output. */
@@ -20,6 +20,11 @@ export interface NodeOutputTool {
 export interface NodeOptions {
   client: LLMClient;
   model: string;
+  /**
+   * Complete system prompt. It is sent unchanged. Omit it to use the node's
+   * default prompt, which includes guidance for registered tools.
+   */
+  system?: string;
   /**
    * Tool that supplies the node's output. Calling it ends the node. Omit it to
    * return the model's final reply text instead; in that mode use `Node<string>`.
@@ -41,12 +46,14 @@ export interface NodeOptions {
 export class Node<O> {
   readonly #client: LLMClient;
   readonly #model: string;
+  readonly #system: string | undefined;
   readonly #tools: AnyTool[] = [];
   readonly #outputTool: ((prompt: string) => AnyTool | NodeOutputTool) | undefined;
 
   constructor(options: NodeOptions) {
     this.#client = options.client;
     this.#model = options.model;
+    this.#system = options.system;
     const { outputTool } = options;
     this.#outputTool = outputTool === undefined
       ? undefined
@@ -88,7 +95,7 @@ export class Node<O> {
     const outputInstruction = output === undefined || registeredTools.length === 0
       ? ""
       : ` When you have the final result, call the ${output.name} tool.`;
-    const systemPrompt = `${SYSTEM_PROMPT}${toolInstruction}${outputInstruction}`;
+    const systemPrompt = this.#system ?? `${DEFAULT_SYSTEM_PROMPT}${toolInstruction}${outputInstruction}`;
 
     let outputDetails: unknown;
     let outputSeen = false;

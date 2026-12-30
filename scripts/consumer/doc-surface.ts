@@ -494,6 +494,7 @@ export const customSandbox: CodeSandbox = {
 const textNodeOptions: NodeOptions = {
   client: fauxClient({ turns: [{ text: "hello" }] }),
   model: "test-model",
+  system: "You are a concise assistant.",
 };
 export const textNode = new Node<string>(textNodeOptions);
 

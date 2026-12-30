@@ -67,6 +67,21 @@ describe("Node", () => {
     });
   });
 
+  it("uses a custom system prompt", async () => {
+    const client = fauxClient({ turns: [{ text: "ok" }] });
+    const node = new Node<string>({
+      client,
+      model: "test-model",
+      system: "You are a concise summarizer.",
+    });
+
+    await expect(node.run(prompt)).resolves.toBe("ok");
+    expect(client.requests[0]?.messages[0]).toEqual({
+      role: "system",
+      content: [{ type: "text", text: "You are a concise summarizer." }],
+    });
+  });
+
   it("throws the run error", async () => {
     const client = fauxClient({
       turns: [{ error: { kind: "provider", message: "model unavailable" } }],
@@ -248,6 +263,28 @@ describe("Node ordinary tools", () => {
       : "";
     expect(systemText).toContain("Use the available tools as needed.");
     expect(systemText).toContain("call the answer tool");
+  });
+
+  it("uses a custom system prompt verbatim when tools are registered", async () => {
+    const client = fauxClient({
+      turns: [
+        { toolCalls: [{ id: "c1", name: "lookup", args: { value: 1 } }] },
+        { toolCalls: [{ id: "c2", name: "answer", args: { value: 2 } }] },
+      ],
+    });
+    const node = new Node<number>({
+      client,
+      model: "test-model",
+      system: "You are a terse assistant.",
+      outputTool: answerTool,
+      tools: [lookupTool()],
+    });
+
+    await expect(node.run(prompt)).resolves.toBe(2);
+    expect(client.requests[0]?.messages[0]).toEqual({
+      role: "system",
+      content: [{ type: "text", text: "You are a terse assistant." }],
+    });
   });
 
   it("registers an ordinary tool after construction", async () => {

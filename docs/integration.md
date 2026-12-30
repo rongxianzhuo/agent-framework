@@ -767,6 +767,7 @@ import { Node } from "agent-framework/workflow";
 const node = new Node({
   client,
   model,
+  system: "You are a concise support triage assistant. Use the route_ticket tool to submit the final route.",
   outputTool: {
     name: "route_ticket",
     description: "Return the support team and handling priority.",
@@ -779,6 +780,11 @@ const node = new Node({
 
 const { team, priority } = await node.run("Triage this support ticket. My subscription renewal was charged twice.");
 ```
+
+`system` sets the complete system prompt. When omitted, the node uses "Complete the
+task described in the user message." and appends tool guidance when ordinary tools are
+registered. A custom prompt is sent as-is; include any tool-use and output-tool
+instructions it needs.
 
 Ordinary tools are registered through the `tools` option or `registerTool()`:
 
@@ -809,9 +815,9 @@ throws. The generated tool requires every declared field and rejects extra field
 counts. An `outputTool` callback receives the same prompt string and can return a
 declaration or a full `defineTool(...)` definition for custom execution.
 
-When ordinary tools are registered, the node's system prompt tells the model to use
-them as needed; when an output tool is also configured, it tells the model to submit
-the final result through that tool.
+With the default system prompt, registering ordinary tools tells the model to use them
+as needed; when an output tool is also configured, it tells the model to submit the
+final result through that tool.
 
 `outputTool` is optional. Omit it to use the node in text mode: no output tool is
 added, ordinary tools remain available if registered, and `run()` resolves to the

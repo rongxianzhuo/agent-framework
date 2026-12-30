@@ -28,10 +28,18 @@ const output = await node.run("Question: Is the workflow subpath wired?");
 if (output.value !== "ok") throw new Error("the workflow subpath did not return the tool result details");
 
 const textClient = fauxClient({ turns: [{ text: "plain reply" }] });
-const textNode = new Node({ client: textClient, model: "test-model" });
+const textNode = new Node({
+  client: textClient,
+  model: "test-model",
+  system: "You are a plain-text assistant.",
+});
 const reply = await textNode.run("Say hello.");
 if (reply !== "plain reply") throw new Error("the node without an outputTool did not return the final text");
 if (textClient.requests[0]?.tools.length !== 0) throw new Error("the node without an outputTool sent tools");
+const textSystem = textClient.requests[0]?.messages[0];
+if (textSystem?.role !== "system" || textSystem.content[0]?.text !== "You are a plain-text assistant.") {
+  throw new Error("the node did not use its custom system prompt");
+}
 
 const abortClient = fauxClient({ turns: [{ text: "should not run" }] });
 const abortNode = new Node({ client: abortClient, model: "test-model" });
