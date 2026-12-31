@@ -7,6 +7,8 @@ import {
   toNormalizedError,
   type AgentEvent,
   type AssistantMessage,
+  type AnyTool,
+  type JSONSchema,
   type LLMClient,
   type LLMRequest,
   type Message,
@@ -433,6 +435,41 @@ describe("a run with tools", () => {
 
     expect(toolResult?.isError).toBe(true);
     expect(toolResultText(result.messages)).toContain("exceeded its 10ms timeout");
+  });
+
+  it("reports a malformed tool schema as a tool failure instead of throwing out of run", async () => {
+    // Bypasses `defineTool`, so `checkSchema` never ran: the unsupported keyword
+    // is only discovered when the loop validates the arguments.
+    const malformed: AnyTool = {
+      name: "malformed",
+      description: "Never checked at startup.",
+      parameters: { type: "object", anyOf: [{ type: "string" }] } as unknown as JSONSchema,
+      execute: () => textResult("ran"),
+    };
+
+    const { client } = scripted([
+      { toolCalls: [{ id: "c1", name: "malformed", args: {} }] },
+      { text: "that tool is broken" },
+    ]);
+
+    const events: AgentEvent[] = [];
+    const result = await run({
+      client,
+      model: "m",
+      messages: [hello],
+      tools: [malformed],
+      onEvent: (e) => {
+        events.push(e);
+      },
+    });
+
+    expect(result.stopReason).toBe("completed");
+    const toolResult = result.messages.find((m) => m.role === "toolResult");
+    expect(toolResult?.isError).toBe(true);
+    expect(toolResultText(result.messages)).toContain("cannot be validated");
+    const nonFatal = events.filter((e) => e.type === "error");
+    expect(nonFatal).toHaveLength(1);
+    expect(nonFatal[0]).toMatchObject({ fatal: false, error: { kind: "toolFailed" } });
   });
 });
 

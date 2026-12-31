@@ -13,6 +13,7 @@ import {
   type LLMRequest,
   type Message,
   type RunHooks,
+  type ToolCallHook,
 } from "../../src/index.js";
 import { fauxClient } from "../../src/faux.js";
 
@@ -598,6 +599,49 @@ describe("onToolCall", () => {
     expect(result.error?.kind).toBe("hook");
     expect(result.error?.message).toContain("permission service unreachable");
   });
+
+  it.each([
+    { label: "null", decision: null },
+    { label: "string", decision: "allow" },
+    { label: "boolean", decision: true },
+    { label: "array", decision: [] },
+    { label: "function", decision: () => "allow" },
+  ])(
+    "reports a non-decision value ($label) as a hook error rather than a raw TypeError",
+    async ({ decision }) => {
+      const client = fauxClient({ turns: [toolCallTurn, { text: "should not get here" }] });
+      let executed = false;
+      const guarded = defineTool<{ text: string }>({
+        name: "echo",
+        description: "Echo text back.",
+        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+        execute: () => {
+          executed = true;
+          return textResult("ran");
+        },
+      });
+
+      // A hook written in plain JavaScript, or one that returns the wrong thing
+      // by accident, must fail the run the way a throwing guard does.
+      const bad = (() => decision) as unknown as ToolCallHook;
+      const result = await run({
+        client,
+        model: "m",
+        messages: [hello],
+        tools: [guarded],
+        hooks: { onToolCall: bad },
+      });
+
+      expect(executed, "a malformed decision must not let the tool run").toBe(false);
+      expect(result.stopReason).toBe("error");
+      expect(result.error?.kind).toBe("hook");
+      expect(result.error?.retryable).toBe(false);
+      expect(result.error?.message).toContain("onToolCall");
+      expect(result.error?.message).toContain("Expected a tool call decision object");
+      expect(result.error?.cause).toBeInstanceOf(TypeError);
+      expect(client.requests).toHaveLength(1);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

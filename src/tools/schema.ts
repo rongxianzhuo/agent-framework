@@ -324,6 +324,9 @@ function validateNumber(
 // ---------------------------------------------------------------------------
 
 function assertSupported(schema: JSONSchema, path: string): void {
+  if (schema === null || typeof schema !== "object") {
+    throw new InvalidSchemaError("a schema must be an object", path);
+  }
   for (const key of Object.keys(schema)) {
     if (UNSUPPORTED_KEYWORDS.has(key)) {
       throw new InvalidSchemaError(

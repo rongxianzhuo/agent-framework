@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  InvalidSchemaError,
   ToolRegistry,
   defineTool,
   executeTool,
   jsonResult,
   textResult,
+  type AnyTool,
+  type JSONSchema,
   type ToolContext,
 } from "../../src/index.js";
 
@@ -156,6 +159,69 @@ describe("executeTool", () => {
 
     expect(text).toContain("- a: is required but missing");
     expect(text).toContain("- b: is required but missing");
+  });
+
+  it("reports a malformed parameter schema as a failed execution instead of throwing", async () => {
+    const execute = vi.fn(() => textResult("ran"));
+    // Not built with `defineTool`, so the schema was never walked at startup and
+    // the unsupported keyword only surfaces when `validate` reads the schema.
+    const broken: AnyTool = {
+      name: "broken_schema",
+      description: "x",
+      parameters: { type: "object", anyOf: [{ type: "string" }] } as unknown as JSONSchema,
+      execute,
+    };
+
+    const outcome = await executeTool(broken, { id: "c1", name: "broken_schema", args: { a: 1 } }, ctx());
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(outcome.aborted).toBe(false);
+    expect(outcome.message.isError).toBe(true);
+    expect(outcome.message.content[0]).toMatchObject({
+      text: expect.stringContaining('Tool "broken_schema" has a parameter schema that cannot be validated'),
+    });
+    expect(outcome.error?.kind).toBe("toolFailed");
+    expect(outcome.error?.retryable).toBe(false);
+    expect(outcome.error?.cause).toBeInstanceOf(InvalidSchemaError);
+  });
+
+  it("reports a schema whose pattern is not a regular expression instead of throwing", async () => {
+    const nested: AnyTool = {
+      name: "bad_pattern",
+      description: "x",
+      parameters: {
+        type: "object",
+        properties: { code: { type: "string", pattern: "([" } },
+      },
+      execute: () => textResult("ran"),
+    };
+
+    const outcome = await executeTool(nested, { id: "c1", name: "bad_pattern", args: { code: "x" } }, ctx());
+
+    expect(outcome.message.isError).toBe(true);
+    expect(outcome.error?.kind).toBe("toolFailed");
+    expect(outcome.error?.cause).toBeInstanceOf(InvalidSchemaError);
+  });
+
+  it("reports null parameter schemas as InvalidSchemaError instead of throwing a TypeError", async () => {
+    for (const parameters of [null, { type: "object", properties: { a: null } }]) {
+      const execute = vi.fn(() => textResult("ran"));
+      const tool: AnyTool = {
+        name: "null_schema",
+        description: "x",
+        parameters: parameters as unknown as JSONSchema,
+        execute,
+      };
+
+      const outcome = await executeTool(tool, { id: "c1", name: "null_schema", args: { a: 1 } }, ctx());
+
+      expect(execute).not.toHaveBeenCalled();
+      expect(outcome.message.isError).toBe(true);
+      expect(outcome.error?.kind).toBe("toolFailed");
+      const cause = outcome.error?.cause;
+      expect(cause).toBeInstanceOf(InvalidSchemaError);
+      expect((cause as InvalidSchemaError).message).toContain("a schema must be an object");
+    }
   });
 
   it("does not execute when arguments fail validation", async () => {

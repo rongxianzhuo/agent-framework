@@ -1329,7 +1329,10 @@ incident worth logging as one.
 Four things count as failures: unknown tool name, arguments that fail the schema,
 a thrown error, and a returned `isError`. All four are distinguishable in the text
 the model receives, so it can tell "that tool does not exist" from "that path is
-wrong".
+wrong". A fifth is an authoring bug: a parameter schema that cannot be checked at
+all — one whose tool never went through `defineTool` — becomes a `toolFailed`
+result instead of an exception out of `run()`. Because it is the caller's bug and
+not the model's, it does raise the `fatal: false` error event.
 
 ## The loop
 
@@ -1652,7 +1655,10 @@ Any configured turn-end compression still applies.
   guard that says no must not be overridable by a later hook that wants to allow.
 - With an array of `onAfterTools` hooks, the first reply wins.
 - A hook that throws ends the run with `kind: "hook"`. It does not fall through to
-  "allowed": a guard that crashes is not a guard.
+  "allowed": a guard that crashes is not a guard. A decision of the wrong shape is
+  treated the same way: an `onToolCall` hook that returns something other than
+  nothing or a decision object (`{ deny }` / `{ result }`) fails the run with
+  `kind: "hook"`, and the tool does not run.
 
 ## Errors
 
@@ -1668,8 +1674,8 @@ Failures are `NormalizedError` values — `{ kind, message, retryable, status?, 
 | `network` | DNS, reset, timeout | yes |
 | `aborted` | Your signal fired | no |
 | `invalidToolCall` | Arguments failed the schema | no — the model retries |
-| `toolFailed` | A tool threw or returned `isError` | no |
-| `hook` | A hook threw | no |
+| `toolFailed` | A tool threw or returned `isError`, or its parameter schema could not be checked | no |
+| `hook` | A hook threw, or returned a decision the loop cannot read | no |
 | `provider` | Unclassified provider failure | no |
 | `unknown` | Anything else | no |
 

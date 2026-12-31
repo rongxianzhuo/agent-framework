@@ -34,7 +34,9 @@
  *
  * A hook that throws fails the run with `kind: "hook"`. It does not fall through
  * and it does not fall back to "allowed": a guard that crashes is not a guard,
- * and silently proceeding after one is the worst outcome available.
+ * and silently proceeding after one is the worst outcome available. A hook that
+ * returns something that is not a decision — `null`, say — fails the same way,
+ * rather than as an unexpected `TypeError` from inside the loop.
  */
 
 import { toNormalizedError, type NormalizedError } from "../core/errors.js";
@@ -199,7 +201,10 @@ export interface RunHooks {
 // Errors
 // ---------------------------------------------------------------------------
 
-/** A hook threw. Carried out of the loop as a `hook` error rather than swallowed. */
+/**
+ * A hook threw, or returned a value the loop cannot interpret. Carried out of
+ * the loop as a `hook` error rather than swallowed.
+ */
 export class HookError extends Error {
   constructor(
     readonly hook: "onBeforeRequest" | "onToolCall" | "onToolResult" | "onAfterTools" | "onTurnEnd",
@@ -284,7 +289,21 @@ export function resolveHooks(hooks: RunHooks | undefined): ResolvedHooks {
       for (const hook of call) {
         let decision: ToolCallDecision;
         try {
-          decision = await hook(context);
+          // Checked here rather than in the loop, which inspects the decision
+          // with `in`: a malformed value (null, a string, a boolean, an array)
+          // would otherwise escape as a raw TypeError instead of a `hook` error.
+          const returned: unknown = await hook(context);
+          if (
+            returned !== undefined
+            && (returned === null || typeof returned !== "object" || Array.isArray(returned))
+          ) {
+            throw new TypeError(
+              `Expected a tool call decision object ({ deny } or { result }), received ${
+                returned === null ? "null" : Array.isArray(returned) ? "array" : typeof returned
+              }.`,
+            );
+          }
+          decision = returned as ToolCallDecision;
         } catch (thrown) {
           throw new HookError("onToolCall", thrown);
         }

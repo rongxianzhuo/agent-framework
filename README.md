@@ -638,7 +638,8 @@ const result = await run({
 Every hook is optional. `onBeforeRequest`, `onToolResult` and `onTurnEnd` chain, so a
 list of them composes; `onToolCall` short-circuits, because a guard that says no
 must not be overridden by a later hook that means to allow. A hook that throws ends
-the run with `kind: "hook"` — a guard that crashes is not a guard.
+the run with `kind: "hook"` — a guard that crashes is not a guard. So does one that
+returns a decision the loop cannot read, such as `null`.
 
 `onBeforeRequest` returns a plain request for temporary changes. To permanently
 replace history, return `{ request: updatedRequest, replaceHistory: true }`.

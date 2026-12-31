@@ -1,7 +1,7 @@
 import { toNormalizedError, type NormalizedError } from "../core/errors.js";
 import type { ToolCall, ToolResult, ToolResultMessage } from "../core/messages.js";
 import type { AnyTool, ToolContext } from "./definition.js";
-import { validate } from "./schema.js";
+import { InvalidSchemaError, validate, type SchemaViolation } from "./schema.js";
 import { toResultMessage } from "./results.js";
 
 // ---------------------------------------------------------------------------
@@ -33,6 +33,8 @@ const MAX_ERROR_CHARS = 2_000;
  * Order of checks matters and is fixed: abort, then existence, then argument
  * validation, then execution. A model that hallucinates a tool name gets a
  * different message than one that hallucinates an argument.
+ *
+ * A malformed schema, a throwing tool and a timeout all come back as data.
  */
 export async function executeTool(
   tool: AnyTool | undefined,
@@ -67,7 +69,27 @@ export async function executeTool(
     );
   }
 
-  const violations = validate(tool.parameters, call.args);
+  // `validate` can still reject the schema itself: a tool that never went
+  // through `defineTool`, or one whose parameters were edited afterwards, has
+  // not had its schema walked at startup. That is an authoring bug, not a model
+  // bug, but it must not escape `run()` — report it as a failed execution so the
+  // caller logs it and the run carries on.
+  let violations: SchemaViolation[];
+  try {
+    violations = validate(tool.parameters, call.args);
+  } catch (thrown) {
+    if (!(thrown instanceof InvalidSchemaError)) throw thrown;
+    return failedExecution(
+      call,
+      toNormalizedError(
+        "toolFailed",
+        `Tool "${tool.name}" has a parameter schema that cannot be validated: ${thrown.message}`,
+        { cause: thrown },
+      ),
+      elapsed(),
+    );
+  }
+
   if (violations.length > 0) {
     return failedExecution(
       call,
