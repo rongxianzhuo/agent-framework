@@ -143,8 +143,7 @@ export async function useAgent(historyFile: string): Promise<void> {
   // Input is a string or content blocks; omitting it continues the history.
   await agent.run("Read a.ts");
   await agent.run([{ type: "text", text: "What changed?" }]);
-  await agent.run();
-  await agent.save();
+  await agent.run(); // each committed turn is saved to historyFile automatically
 
   const transcript: Message[] = agent.messages; // snapshot, safe to keep
   agent.replaceMessages(agent.system, transcript.slice(1));

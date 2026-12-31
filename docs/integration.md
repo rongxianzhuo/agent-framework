@@ -17,8 +17,8 @@ test host calls. `write_file` can create or overwrite text files. Its file tools
 rooted at that directory, so paths outside it are rejected; the system prompt does
 not include the working directory, so the model sees only the paths you give it.
 
-The example saves completed conversations to `examples/history.json` and reloads
-them on restart. Try telling it your name, exit with `/exit`, run it again, then
+The example saves committed turns automatically to `examples/history.json` and
+reloads them on restart. Try telling it your name, exit with `/exit`, run it again, then
 ask for your name. To start fresh, stop the example and delete the history file.
 This generated file is ignored by Git.
 
@@ -331,8 +331,8 @@ answer. The internal override runs before user `onToolCall` hooks, while
 
 ## JSON history persistence
 
-Pass `historyFile` when constructing an Agent, then call `save()` when you want
-to write the current conversation.
+Pass `historyFile` when constructing an Agent. Its history is loaded at
+construction and saved automatically as the conversation commits.
 
 ```ts
 const agent = new Agent({
@@ -342,7 +342,6 @@ const agent = new Agent({
   historyFile: "./history.json",
 });
 await agent.run("Hello");
-await agent.save();
 ```
 
 Construction synchronously loads a UTF-8 JSON array of framework messages without
@@ -350,29 +349,37 @@ system messages. The current system prompt is prepended in memory. A missing
 file starts empty; the parent directory must already exist. Relative paths are
 resolved at construction. Invalid JSON or incomplete tool-call/result pairs throw.
 
-`save()` snapshots the current transcript when called and overwrites the file
-with the non-system messages. The system prompt comes from the constructor's
-`system` option or from `setSystemPrompt()` or `replaceMessages()`. A file and a prompt recombine into a
-conversation, which is why `replaceMessages()` takes them as two arguments.
-Each saved message contains only the applicable fields from `role`, `content`,
-`toolCalls`, `toolCallId` and `toolName`. Content blocks (including images and
-thinking signatures) and tool-call arguments remain intact. Usage, model,
-provider, tool details, `stopReason` and `isError` are omitted. Loading infers
-assistant `stopReason` as `toolUse` or `stop` and defaults tool-result `isError`
-to `false`; original error flags are not restored, but error text stays in
-`content`. Older files with extra fields can still be loaded.
-`run()`, `reset()`, `setSystemPrompt()` and `replaceMessages()` update the
-in-memory transcript. Await
-`agent.run()` before saving its new messages. For example, check `stopReason`
-before calling `save()` if your application only wants to archive completed runs.
-Snapshot contents reflect any compression and history replacements already
-applied in memory.
+`run()` writes the non-system transcript after each turn passes `onTurnEnd` and
+transcript validation. A tool turn is written before the next model request, and
+a final reply is written before `run()` returns. A failed request, cancelled run
+or partially assembled tool turn is not written; turns committed earlier in the
+same run remain on disk. If a write fails, `run()` ends with
+`stopReason: "error"` and a message starting with `Could not write history file`;
+`agent.messages` still holds the transcript, and a later committed turn writes
+the full transcript again.
 
-`save()` requires a configured `historyFile` and a transcript whose tool calls
-and results are paired. Serialization and filesystem errors reject `save()`.
-The transcript remains available in `agent.messages` so you can retry. Saves
-on the same Agent write in call order. Applications sharing a file across
-multiple instances must coordinate those writes.
+`compact()` writes the compressed transcript before resolving, rejecting without
+changing the in-memory transcript if the write fails. `reset()` and
+`replaceMessages()` write synchronously and throw before changing memory if the
+write fails. `setSystemPrompt()` does not write because system prompts are not
+stored. `complete()` and `suggestFollowup()` leave `historyFile` untouched.
+
+The file overwrites the non-system messages and reflects any compression and
+history replacements already applied to the Agent. The system prompt comes from
+the constructor's `system` option or from `setSystemPrompt()` or
+`replaceMessages()`. A file and a prompt recombine into a conversation, which is
+why `replaceMessages()` takes them as two arguments.
+Each saved message contains only the applicable fields from `role`, `content`,
+`toolCalls`, `toolCallId`, `toolName` and `isError`. Content blocks (including
+images and thinking signatures) and tool-call arguments remain intact. Usage,
+model, provider, tool details and `stopReason` are omitted. Loading infers
+assistant `stopReason` as `toolUse` or `stop`, restores saved tool-result error
+flags, and defaults a missing `isError` to `false`. Older files with extra fields
+can still be loaded.
+
+Writes go through a sibling temporary file and rename, so a failed write does not
+truncate the previous history. Applications sharing a file across multiple
+instances must coordinate those writes.
 
 ## Image understanding
 
@@ -588,7 +595,7 @@ visible in the configuration instead of inheriting it silently.
 The result is `[system, summary, ...kept]`, produced at the end of the turn that
 crossed the threshold. The summary is a single `user` message starting with
 `[Earlier conversation summary]`, placed directly after the system prompt.
-`agent.save()` includes that message in the saved transcript, and
+That message is part of the transcript written automatically to `historyFile`, and
 `replaceMessages()` can restore it alongside the other conversation messages.
 The next compression folds it into the following summary.
 
@@ -601,8 +608,9 @@ does not consult `shouldCompress`, so a conversation below the threshold is
 compressed as well — calling it is the decision. It resolves to `true` once the
 strategy has returned, including when it handed back the transcript unchanged, and
 `false` only when compression is disabled, a `run()` is in flight, or the signal was
-already aborted. It leaves `historyFile` alone, and rejects a replacement that would
-break tool-call pairing, leaving history unchanged. Compression hooks run around it
+already aborted. With `historyFile`, it writes the compressed transcript before
+resolving; a write failure rejects and leaves history unchanged. It also rejects a
+replacement that would break tool-call pairing. Compression hooks run around it
 with `trigger: "compact"`. Because no turn is in flight, the strategy's `usage` is
 the agent's latest request.
 

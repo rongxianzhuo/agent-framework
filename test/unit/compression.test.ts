@@ -79,7 +79,7 @@ describe("Agent context compression", () => {
     expect(agent.messages).toHaveLength(3);
   });
 
-  it("writes the compressed transcript when saving", async () => {
+  it("writes the compressed transcript after the turn commits", async () => {
     const { mkdtemp, readFile, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
@@ -92,7 +92,6 @@ describe("Agent context compression", () => {
         compress: ({ messages }) => [messages[0]!, ...summary()],
       } });
       await agent.run("first");
-      await agent.save();
       const saved = JSON.parse(await readFile(file, "utf8")) as Message[];
       expect(saved).toEqual(summary());
     } finally {

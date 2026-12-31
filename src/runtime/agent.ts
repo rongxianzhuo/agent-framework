@@ -1,6 +1,6 @@
 import { copyMessages, type ContentBlock, type Message } from "../core/messages.js";
 import type { LLMClient, LLMEvent, LLMRequest, LLMStreamOptions } from "../core/client.js";
-import { run, type RunOptions, type RunResult } from "./run.js";
+import { run, runWithTurnCommit, type RunOptions, type RunResult } from "./run.js";
 import { describeTranscriptProblems, findTranscriptProblems } from "./transcript.js";
 import type {
   AfterCompressContext,
@@ -14,7 +14,7 @@ import type {
   LastRequestInfo,
 } from "./compression.js";
 import type { RunHooks, ToolCallHook, TurnEndHook } from "./hooks.js";
-import { loadHistory, saveHistory } from "./history.js";
+import { loadHistory, saveHistory, saveHistorySync } from "./history.js";
 import {
   followupInstructionMessage,
   resolveInstruction,
@@ -33,7 +33,7 @@ export interface AgentOptions extends Omit<RunOptions, "messages" | "signal"> {
   contextCompression?: ContextCompressionStrategy | null;
   /** Lifecycle hooks around compression; only run when compression is enabled. */
   compressionHooks?: CompressionHooks;
-  /** Load history on construction and set the destination for `save()`. */
+  /** Load history at construction and save committed turns automatically. */
   historyFile?: string;
 }
 
@@ -90,7 +90,6 @@ export class Agent {
   #lastRequest: LastRequestInfo | undefined;
   #lastRunCompleted = false;
   #running = false;
-  #pendingSave: Promise<void> = Promise.resolve();
 
   constructor({ system, contextCompression, compressionHooks, historyFile, ...defaults }: AgentOptions) {
     const prompt = requireSystemString(system, "new Agent()");
@@ -162,6 +161,7 @@ export class Agent {
       ...copyMessages(messages),
     ];
     this.#assertComplete(next);
+    this.#persistSync(next);
 
     this.#system = prompt;
     this.#messages = next;
@@ -193,21 +193,11 @@ export class Agent {
    */
   reset(): void {
     this.#assertIdle();
-    this.#messages = [{ role: "system", content: [{ type: "text", text: this.#system }] }];
+    const messages: Message[] = [{ role: "system", content: [{ type: "text", text: this.#system }] }];
+    this.#persistSync(messages);
+    this.#messages = messages;
     this.#lastRequest = undefined;
     this.#lastRunCompleted = false;
-  }
-
-  /** Save the current non-system transcript to the configured history file. */
-  async save(): Promise<void> {
-    const path = this.#historyFile;
-    if (path === undefined) throw new Error("Agent.save() requires a historyFile.");
-
-    const messages = this.#messages;
-    this.#assertComplete(messages);
-    const write = this.#pendingSave.then(() => saveHistory(path, messages));
-    this.#pendingSave = write.catch(() => {});
-    await write;
   }
 
   /**
@@ -215,6 +205,9 @@ export class Agent {
    * Returned errors/aborts retain their transcript. An unanswered tool call
    * blocks the next run until the caller supplies results via replaceMessages()
    * or resets the conversation; tools are never automatically replayed.
+   *
+   * With `historyFile`, each validated turn is written before the run continues
+   * or returns. A write failure ends the run with an error result.
    */
   async run(input?: AgentInput, options: AgentRunOptions = {}): Promise<RunResult> {
     this.#assertIdle();
@@ -230,7 +223,13 @@ export class Agent {
       let hooks = this.#toolOverrideHooks(settings.hooks);
       if (this.#compression != null) hooks = this.#compressionHooks(hooks, this.#compression);
       settings.hooks = hooks;
-      const result = await run(settings);
+      const historyFile = this.#historyFile;
+      const result = historyFile === undefined
+        ? await run(settings)
+        : await runWithTurnCommit(settings, async (committed) => {
+            await saveHistory(historyFile, committed);
+            this.#messages = copyMessages([...committed]);
+          });
       this.#messages = copyMessages(result.messages);
       this.#lastRunCompleted = result.stopReason === "completed";
       return result;
@@ -313,7 +312,8 @@ export class Agent {
    *
    * A strategy that returns the transcript unchanged still counts as success.
    * Returns false when a run is in flight, compression is disabled, or the signal
-   * was already aborted. Call `save()` to persist the result.
+   * was already aborted. With `historyFile`, the compressed transcript is saved
+   * before this resolves.
    */
   async compact(options: AgentCompactOptions = {}): Promise<boolean> {
     if (this.#running) return false;
@@ -338,6 +338,7 @@ export class Agent {
       await runCompressionHooks(this.#compressionLifecycle.after, afterContext);
       if (context.signal?.aborted) return false;
       this.#assertComplete(compressed);
+      if (this.#historyFile !== undefined) await saveHistory(this.#historyFile, compressed);
 
       this.#messages = compressed;
       return true;
@@ -447,6 +448,10 @@ export class Agent {
       this.#lastRequest = info;
       throw error;
     }
+  }
+
+  #persistSync(messages: readonly Message[]): void {
+    if (this.#historyFile !== undefined) saveHistorySync(this.#historyFile, messages);
   }
 
   #assertIdle(): void {

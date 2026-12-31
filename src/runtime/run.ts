@@ -17,8 +17,10 @@
  *
  * Things that are deliberately not here: retries (they belong to the adapter,
  * so two backoff policies never stack), context trimming (offered to the caller
- * through `hooks.onBeforeRequest`), rendering, persistence, permissions (offered
- * through `hooks.onToolCall`), and any notion of a sub-agent.
+ * through `hooks.onBeforeRequest`), rendering, permissions (offered through
+ * `hooks.onToolCall`), and any notion of a sub-agent. The stateless loop itself
+ * never touches storage; `Agent` can supply an internal turn-commit callback so
+ * each validated turn is persisted before the next request or return.
  */
 
 import { EMPTY_USAGE, addUsage, type Usage } from "../core/usage.js";
@@ -126,6 +128,24 @@ export interface RunResult {
  * violates the contract by not emitting `done`.
  */
 export async function run(options: RunOptions): Promise<RunResult> {
+  return executeRun(options);
+}
+
+/**
+ * Internal variant used by `Agent` to persist each turn after hooks validate the
+ * transcript. Not exported from the package entry point.
+ */
+export async function runWithTurnCommit(
+  options: RunOptions,
+  persistTurn: (messages: readonly Message[]) => Promise<void>,
+): Promise<RunResult> {
+  return executeRun(options, persistTurn);
+}
+
+async function executeRun(
+  options: RunOptions,
+  persistTurn?: (messages: readonly Message[]) => Promise<void>,
+): Promise<RunResult> {
   const {
     client,
     model,
@@ -168,6 +188,16 @@ export async function run(options: RunOptions): Promise<RunResult> {
     const result: RunResult = { messages, usage, turns, stopReason };
     if (error !== undefined) result.error = error;
     return result;
+  };
+
+  const commit = async (next: readonly Message[]): Promise<RunResult | undefined> => {
+    if (persistTurn === undefined) return undefined;
+    try {
+      await persistTurn(next);
+      return undefined;
+    } catch (thrown) {
+      return finish("error", normalizeThrown(thrown));
+    }
   };
 
   while (turns < maxTurns) {
@@ -259,6 +289,11 @@ export async function run(options: RunOptions): Promise<RunResult> {
       const ended = await runTurnEndHooks(messages, assistant, turns, hooks, signal);
       if (ended.kind === "error") return finish("error", ended.error);
       messages = ended.messages;
+      if (signal?.aborted) {
+        return finish("aborted", abortedError("The run was cancelled before the turn committed."));
+      }
+      const commitError = await commit(messages);
+      if (commitError !== undefined) return commitError;
       await emit({ type: "turn_end", turn: turns, toolCallCount: 0 });
       return finish("completed");
     }
@@ -386,11 +421,15 @@ export async function run(options: RunOptions): Promise<RunResult> {
       await emit({ type: "assistant_message", turn: turns, message });
     }
 
-    await emit({ type: "turn_end", turn: turns, toolCallCount: executions.length });
-
     const ended = await runTurnEndHooks(messages, assistant, turns, hooks, signal);
     if (ended.kind === "error") return finish("error", ended.error);
     messages = ended.messages;
+    if (signal?.aborted) {
+      return finish("aborted", abortedError("The run was cancelled before the turn committed."));
+    }
+    const commitError = await commit(messages);
+    if (commitError !== undefined) return commitError;
+    await emit({ type: "turn_end", turn: turns, toolCallCount: executions.length });
     if (reply !== undefined) return finish("completed");
   }
 

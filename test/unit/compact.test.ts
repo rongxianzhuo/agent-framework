@@ -366,7 +366,7 @@ describe("Agent.compact", () => {
     await expect(agent.run("second")).resolves.toMatchObject({ stopReason: "completed" });
   });
 
-  it("does not write the history file", async () => {
+  it("writes the compressed transcript to the history file", async () => {
     const { mkdtemp, readFile, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
@@ -385,14 +385,42 @@ describe("Agent.compact", () => {
       });
 
       await agent.run("first");
-      await agent.save();
-      const savedBefore = await readFile(file, "utf8");
+      expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject([
+        { role: "user" }, { role: "assistant" },
+      ]);
 
       expect(await agent.compact()).toBe(true);
-      expect(await readFile(file, "utf8")).toBe(savedBefore);
-
-      await agent.save();
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual(summary());
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps history unchanged when saving the compacted transcript fails", async () => {
+    const { mkdir, mkdtemp, rm, unlink } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const directory = await mkdtemp(join(tmpdir(), "agent-framework-compact-"));
+    try {
+      const file = join(directory, "history.json");
+      const agent = new Agent({
+        system: prompt,
+        client: fauxClient({ turns: [{ text: "one" }] }),
+        model: "test",
+        historyFile: file,
+        contextCompression: {
+          shouldCompress: () => false,
+          compress: ({ messages }) => [messages[0]!, ...summary()],
+        },
+      });
+
+      await agent.run("first");
+      const before = agent.messages;
+      await unlink(file);
+      await mkdir(file);
+
+      await expect(agent.compact()).rejects.toThrow("Could not write history file");
+      expect(agent.messages).toEqual(before);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

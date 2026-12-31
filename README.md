@@ -40,8 +40,8 @@ argument.
   tools perform I/O only when explicitly registered and executed.
 - **Data in, data out.** `run` returns the full message list rather than hiding
   state internally. Hooks can explicitly replace that history. The optional
-  `Agent` class retains the resulting list per instance and provides `save()`
-  to write it to an explicitly configured JSON file.
+  `Agent` class retains the resulting list per instance and, when an explicit
+  `historyFile` is configured, writes each committed turn to that JSON file.
 - **Small surface.** Message types, tools, `run`, an `Agent` class, a few hooks.
 
 Provider adapters live under `src/providers/` and the sandbox engine under
@@ -162,21 +162,21 @@ const result = await agent.run("What is my name?");
 
 `Agent` accepts tools, hooks and generation defaults. Each call can supply
 `onEvent`, `signal` and other execution overrides. It has no terminal or rendering
-logic. Set `historyFile` to load conversation history at construction. Call
-`save()` when you want to persist the current transcript.
+logic. Set `historyFile` to load conversation history at construction and save
+each validated turn automatically.
 
 ```ts
 const agent = new Agent({ client, model: "your-model", system: "Be helpful.",
   historyFile: "./history.json" });
 await agent.run("Hello");
-await agent.save();
 ```
 
 The file contains a JSON `Message[]` without system messages. A missing file
 starts an empty conversation. `agent.setSystemPrompt()` changes the prompt
-without clearing the conversation. `save()` writes the full current history, including
-paired tool calls and results, and requires an existing parent directory. Context
-compression is reflected in the saved history. See
+without clearing the conversation. Each committed turn overwrites the file with
+the full current history, including paired tool calls and results, and requires
+an existing parent directory. `compact()`, `reset()` and `replaceMessages()` also
+update the file. Context compression is reflected in the saved history. See
 [history persistence](docs/integration.md#json-history-persistence) for details.
 
 For explicit transcript ownership, use the stateless `run` function:
@@ -492,8 +492,8 @@ summary message placed directly after the system prompt, and the recent messages
 are kept verbatim. Measuring at that moment uses the exact cost of the request that
 just finished. A summary request that fails leaves history untouched and the run
 continues. `onError` reports failures and `onCompress` reports successful
-replacements. The summary is an ordinary message that `agent.save()` writes with
-the rest of the transcript. Later compressions fold it into the next summary.
+replacements. The summary is an ordinary message that is saved with the rest of
+the transcript. Later compressions fold it into the next summary.
 Omit `contextCompression` or set it to `null` to disable compression.
 
 `agent.compact()` runs that compression right away, without calling the model, which
@@ -501,8 +501,8 @@ suits the end of a session or a finished task. Calling it is the decision: the
 strategy's `shouldCompress` is not consulted, so a conversation below the threshold
 is compressed too, and the call reports `true` even when the strategy hands the
 transcript back unchanged. It resolves to `false` when compression is disabled, a
-`run()` is in flight, or the signal was already aborted. It writes nothing to
-`historyFile`; call `save()` after it.
+`run()` is in flight, or the signal was already aborted. With `historyFile`, the
+compressed transcript is saved before the call resolves.
 
 You can also supply your own strategy:
 
@@ -687,7 +687,7 @@ including one you write yourself — and returns pass/fail data.
   `thinking_delta` events are for. `Agent` carries the transcript between turns;
   terminal input and rendering stay in the example. Needs `OPENAI_API_KEY`, then
   `npm run example`.
-  Completed conversations are saved to `examples/history.json` and restored on
+  Committed turns are saved automatically to `examples/history.json` and restored on
   restart. Stop the example and delete that file to start a new conversation.
 - **`examples/ticket-triage.mjs`** — a single-node workflow that returns a
   support `team` and `priority` as JSON. With `OPENAI_API_KEY` set, run

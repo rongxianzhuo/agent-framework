@@ -117,8 +117,6 @@ for await (const line of rl) {
     },
   });
 
-  if (result.stopReason === "completed") await agent.save();
-
   console.log("");
   if (result.stopReason === "error") {
     console.error(`[error] ${result.error.kind}: ${result.error.message}`);
