@@ -646,8 +646,11 @@ replace history, return `{ request: updatedRequest, replaceHistory: true }`.
 Only messages persist; model and generation settings remain per-request.
 `onTurnEnd` replaces history directly by returning the transcript to continue from,
 which is where context compression belongs: `message.usage` is the exact cost of the
-request that just finished, and `messages` is what the next request would send. The
-framework validates either replacement before committing it.
+request that just finished, and `messages` is what the next request would send. If
+the returned transcript ends with a user message after an assistant reply, the run
+continues with another model request instead of completing, so a hook can queue a
+follow-up for the model. The framework validates either replacement before
+committing it.
 
 `onToolCall` can also return `{ result }` to answer without running the tool,
 which is how caching and test stubs work. `onAfterTools` sees the whole batch of

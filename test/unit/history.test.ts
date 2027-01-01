@@ -175,6 +175,37 @@ describe("Agent JSON history", () => {
     expect((await saved(path)).map(m => m.role)).toEqual(["user", "assistant", "toolResult", "assistant"]);
   });
 
+  it("continues and saves turns when onTurnEnd appends a user message", async () => {
+    const path = join(directory, "queued-user.json");
+    await writeFile(path, "[]");
+    let injected = false;
+    const snapshots: string[][] = [];
+    const agent = new Agent({
+      system: "test prompt",
+      client: fauxClient({ turns: [{ text: "first" }, { text: "second" }] }),
+      model: "test",
+      historyFile: path,
+      hooks: {
+        onTurnEnd: ({ messages }) => {
+          if (injected) return;
+          injected = true;
+          return [...messages, user("queued")];
+        },
+      },
+    });
+    const result = await agent.run("start", { onEvent: async event => {
+      if (event.type === "turn_end") snapshots.push((await saved(path)).map(message => message.role));
+    } });
+
+    expect(result.stopReason).toBe("completed");
+    expect(result.turns).toBe(2);
+    expect(snapshots).toEqual([
+      ["user", "assistant", "user"],
+      ["user", "assistant", "user", "assistant"],
+    ]);
+    expect(await saved(path)).toEqual(stored(agent.messages));
+  });
+
   it("saves only conversation fields and restores images and parallel tool results", async () => {
     const path = join(directory, "images.json");
     await writeFile(path, "[]");

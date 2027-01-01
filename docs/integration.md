@@ -1558,6 +1558,12 @@ system message when there is one. The result is validated before it is accepted;
 an unanswered tool call or an orphaned result stops the run with
 `kind: "invalidRequest"` and leaves the previous transcript in place.
 
+If the transcript left by `onTurnEnd` ends with user messages directly after an
+assistant reply, the run does not complete after a final assistant reply: it starts
+another turn and sends those messages to the model. This lets a hook append a
+queued follow-up without leaving it unanswered. `maxTurns` still counts the extra
+turn.
+
 `onTurnEnd` runs for every turn, so a turn that requests tools sees them in
 `messages` and a later turn sees the answer. It does not run for a turn whose
 request failed or was cancelled: a cancelled run has no new transcript to hand
@@ -1650,10 +1656,12 @@ run in parallel follow the same ordering.
 
 Return `{ reply: string }` to append a local assistant message, emit the usual
 `text_delta` and `assistant_message` events on the current turn, and complete the
-run without another model turn. Return nothing to continue. `onTurnEnd` still
-runs once and sees the local reply in `messages`. Its `message` is the actual
-model response for the turn, which keeps request counts and usage accurate.
-Any configured turn-end compression still applies.
+run without another model turn — unless `onTurnEnd` leaves a user message at the
+end of the transcript, in which case the run continues with another model request.
+Return nothing to continue. `onTurnEnd` still runs once and sees the local reply
+in `messages`. Its `message` is the actual model response for the turn, which keeps
+request counts and usage accurate. Any configured turn-end compression still
+applies.
 
 ### Composition
 

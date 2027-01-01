@@ -295,6 +295,8 @@ async function executeRun(
       const commitError = await commit(messages);
       if (commitError !== undefined) return commitError;
       await emit({ type: "turn_end", turn: turns, toolCallCount: 0 });
+      // A turn-end hook may append a queued user message; answer it in this run.
+      if (endsWithQueuedUserMessage(messages)) continue;
       return finish("completed");
     }
 
@@ -430,10 +432,19 @@ async function executeRun(
     const commitError = await commit(messages);
     if (commitError !== undefined) return commitError;
     await emit({ type: "turn_end", turn: turns, toolCallCount: executions.length });
-    if (reply !== undefined) return finish("completed");
+    if (reply !== undefined && !endsWithQueuedUserMessage(messages)) return finish("completed");
   }
 
   return finish("maxTurns");
+}
+
+function endsWithQueuedUserMessage(messages: readonly Message[]): boolean {
+  let index = messages.length - 1;
+  if (messages[index]?.role !== "user") return false;
+  while (index >= 0 && messages[index]?.role === "user") index -= 1;
+  // Require an assistant reply before the trailing user run so a user-role
+  // transcript replacement, such as a compression summary, does not start a turn.
+  return messages[index]?.role === "assistant";
 }
 
 /**

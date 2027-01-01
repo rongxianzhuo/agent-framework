@@ -182,7 +182,10 @@ export interface TurnEndContext {
  * A replacement is persistent: it becomes the history the run continues from and
  * the one `Agent` stores afterwards. Return the whole array, including the
  * leading system message when there is one, because this array *is* the
- * transcript from here on.
+ * transcript from here on. If the resulting transcript ends with user messages
+ * directly after an assistant reply, the run continues with another model request
+ * even after a final assistant reply, so a hook can queue a follow-up without
+ * leaving it unanswered.
  */
 export type TurnEndHook = (
   context: TurnEndContext,

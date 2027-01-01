@@ -57,19 +57,123 @@ describe("onTurnEnd", () => {
     ]);
   });
 
-  it("replaces the transcript the run continues from", async () => {
-    const client = fauxClient({ turns: [{ text: "one" }, { text: "two" }] });
+  it("replaces the transcript after a completed turn", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
     const result = await run({
       client,
       model: "test",
       messages: [system, user("first")],
       hooks: {
-        onTurnEnd: ({ messages }) => [messages[0]!, user("replaced history")],
+        onTurnEnd: ({ messages }) => [messages[0]!, user("replaced history"), messages.at(-1)!],
       },
     });
 
     expect(result.stopReason).toBe("completed");
-    expect(result.messages).toEqual([system, user("replaced history")]);
+    expect(result.turns).toBe(1);
+    expect(result.messages.map(message => message.role)).toEqual(["system", "user", "assistant"]);
+    expect(result.messages[1]).toEqual(user("replaced history"));
+    expect(result.messages[2]).toMatchObject({ content: [{ type: "text", text: "one" }] });
+  });
+
+  it("continues the run when onTurnEnd leaves a user message at the end", async () => {
+    let injected = false;
+    const client = fauxClient({ turns: [{ text: "first answer" }, { text: "second answer" }] });
+    const result = await run({
+      client,
+      model: "test",
+      messages: [system, user("first")],
+      hooks: {
+        onTurnEnd: ({ messages }) => {
+          if (injected) return;
+          injected = true;
+          return [...messages, user("queued follow-up")];
+        },
+      },
+    });
+
+    expect(result.stopReason).toBe("completed");
+    expect(result.turns).toBe(2);
+    expect(client.requests).toHaveLength(2);
+    expect(client.requests[1]?.messages.map(message => message.role)).toEqual([
+      "system", "user", "assistant", "user",
+    ]);
+    expect(client.requests[1]?.messages.at(-1)).toEqual(user("queued follow-up"));
+    expect(result.messages.map(message => message.role)).toEqual([
+      "system", "user", "assistant", "user", "assistant",
+    ]);
+    expect(result.messages.at(-1)).toMatchObject({ content: [{ type: "text", text: "second answer" }] });
+  });
+
+  it("counts injected follow-up turns toward maxTurns", async () => {
+    let injected = 0;
+    const client = fauxClient({ turns: [{ text: "one" }, { text: "two" }, { text: "three" }] });
+    const result = await run({
+      client,
+      model: "test",
+      messages: [system, user("start")],
+      maxTurns: 2,
+      hooks: {
+        onTurnEnd: ({ messages }) => {
+          injected += 1;
+          return [...messages, user(`follow-up ${injected}`)];
+        },
+      },
+    });
+
+    expect(result.stopReason).toBe("maxTurns");
+    expect(result.turns).toBe(2);
+    expect(client.requests).toHaveLength(2);
+    expect(result.messages.at(-1)?.role).toBe("user");
+  });
+
+  it("does not start another turn for a user-only transcript replacement", async () => {
+    const client = fauxClient({ turns: [{ text: "one" }] });
+    const result = await run({
+      client,
+      model: "test",
+      messages: [system, user("first")],
+      hooks: {
+        onTurnEnd: ({ messages }) => [messages[0]!, user("summary")],
+      },
+    });
+
+    expect(result.stopReason).toBe("completed");
+    expect(result.turns).toBe(1);
+    expect(client.requests).toHaveLength(1);
+    expect(result.messages.map(message => message.role)).toEqual(["system", "user"]);
+  });
+
+  it("continues after an onAfterTools reply when onTurnEnd appends a user message", async () => {
+    const tool = defineTool({
+      name: "read", description: "Read.", parameters: { type: "object" },
+      execute: () => textResult("contents"),
+    });
+    const client = fauxClient({ turns: [
+      { toolCalls: [{ id: "c1", name: "read", args: {} }] },
+      { text: "second answer" },
+    ] });
+    let injected = false;
+    const result = await run({
+      client,
+      model: "test",
+      messages: [system, user("first")],
+      tools: [tool],
+      hooks: {
+        onAfterTools: () => ({ reply: "local reply" }),
+        onTurnEnd: ({ messages }) => {
+          if (injected) return;
+          injected = true;
+          return [...messages, user("queued follow-up")];
+        },
+      },
+    });
+
+    expect(result.stopReason).toBe("completed");
+    expect(result.turns).toBe(2);
+    expect(result.messages.map(message => message.role)).toEqual([
+      "system", "user", "assistant", "toolResult", "assistant", "user", "assistant",
+    ]);
+    expect(client.requests[1]?.messages.at(-1)).toEqual(user("queued follow-up"));
   });
 
   it("chains, each hook seeing the previous output", async () => {
